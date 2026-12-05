@@ -1,104 +1,200 @@
 @extends('layouts.app')
 
-@section('title', 'Admin Dashboard - ' . ($settings->app_name ?? 'NusantaraEdu Live'))
+@section('title', 'Panel Admin — ' . ($settings->app_name ?? 'NusantaraEdu Live'))
 
 @section('content')
 @php
-    $navTabs = [
-        'overview' => 'Ringkasan',
-        'live' => 'Kontrol Live',
-        'events' => 'Kegiatan',
-        'participants' => 'Peserta',
-        'presentations' => 'Presentasi & Slide',
-        'quizzes' => 'Bank Kuis',
-        'game' => 'Coding Game',
-        'hosts' => 'Karakter Host',
-        'audio' => 'Audio & SFX',
-        'leaderboard' => 'Papan Peringkat',
-        'reports' => 'Laporan',
-        'settings' => 'Pengaturan',
+    $user = auth()->user();
+    $roleLabels = [
+        'super_admin' => 'Super Admin',
+        'admin' => 'Admin Panitia',
+        'presenter' => 'Pemateri',
+    ];
+    $navItems = [
+        ['id' => 'overview', 'label' => 'Dashboard', 'icon' => 'layout-dashboard'],
+        ['id' => 'live', 'label' => 'Pusat Kendali Live', 'icon' => 'radio'],
+        ['id' => 'events', 'label' => 'Manajemen Kegiatan', 'icon' => 'calendar-days'],
+        ['id' => 'participants', 'label' => 'Database Peserta', 'icon' => 'users'],
+        ['id' => 'presentations', 'label' => 'Materi Presentasi', 'icon' => 'presentation'],
+        ['id' => 'quizzes', 'label' => 'Manajemen Kuis', 'icon' => 'help-circle'],
+        ['id' => 'game', 'label' => 'Coding Game', 'icon' => 'gamepad-2'],
+        ['id' => 'hosts', 'label' => 'Karakter Virtual', 'icon' => 'bot'],
+        ['id' => 'audio', 'label' => 'Audio & Backsound', 'icon' => 'volume-2'],
+        ['id' => 'leaderboard', 'label' => 'Live Leaderboard', 'icon' => 'trophy'],
+        ['id' => 'reports', 'label' => 'Laporan & Hasil', 'icon' => 'file-spreadsheet'],
+        ['id' => 'settings', 'label' => 'Pengaturan Aplikasi', 'icon' => 'settings'],
     ];
 @endphp
 
-<div class="min-h-screen bg-slate-100 flex flex-col lg:flex-row">
-    <!-- Sidebar -->
-    <aside class="w-full lg:w-64 bg-slate-950 text-white shrink-0 flex flex-col">
-        <div class="p-5 border-b border-white/10 flex items-center justify-between lg:justify-start gap-3">
-            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-500 to-amber-400 flex items-center justify-center font-display font-bold">NE</div>
-            <div>
-                <div class="font-display font-bold text-sm leading-tight">{{ $settings->app_name }}</div>
-                <div class="text-[11px] text-indigo-300 capitalize">{{ str_replace('_', ' ', auth()->user()->role) }}</div>
+<div class="min-h-screen bg-slate-50 flex">
+    {{-- Mobile Drawer Backdrop --}}
+    <div id="sidebar-backdrop" class="hidden fixed inset-0 z-40 bg-slate-900/40 lg:hidden"></div>
+
+    {{-- Light White Sidebar (1:1 AdminDashboard.tsx) --}}
+    <aside id="admin-sidebar" class="fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white border-r border-slate-200 flex flex-col shrink-0 transform -translate-x-full lg:translate-x-0 transition-transform duration-200 no-print">
+        <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+                <div class="font-display font-bold text-base text-violet-700 truncate">
+                    {{ $settings->app_name }}
+                </div>
+                <div class="text-[11px] font-medium text-slate-500">
+                    Panel Admin &amp; Pemateri
+                </div>
             </div>
+            <button type="button" id="btn-close-sidebar" class="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
         </div>
 
-        <div class="p-4 border-b border-white/10">
-            <form method="GET" action="{{ route('admin.dashboard') }}">
-                <input type="hidden" name="tab" value="{{ $tab }}">
-                <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Kegiatan Aktif</label>
-                <select name="event_id" onchange="this.form.submit()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-xs font-semibold text-white">
-                    @forelse($events as $ev)
-                        <option value="{{ $ev->id }}" @selected($selectedEvent && $selectedEvent->id === $ev->id)>
-                            {{ $ev->access_code }} — {{ \Illuminate\Support\Str::limit($ev->title, 26) }}
-                        </option>
-                    @empty
-                        <option value="">Belum ada kegiatan</option>
-                    @endforelse
-                </select>
-            </form>
-        </div>
-
-        <nav class="flex-1 p-3 flex lg:flex-col gap-1 overflow-x-auto">
-            @foreach($navTabs as $key => $label)
-                <a href="{{ route('admin.dashboard', ['event_id' => $selectedEvent?->id, 'tab' => $key]) }}"
-                   class="px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition {{ $tab === $key ? 'bg-indigo-600 text-white shadow' : 'text-slate-300 hover:bg-white/10 hover:text-white' }}">
-                    {{ $label }}
+        <nav class="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+            @foreach($navItems as $item)
+                @php
+                    $isActive = $tab === $item['id'];
+                    $href = route('admin.dashboard', array_filter([
+                        'tab' => $item['id'],
+                        'event_id' => $selectedEvent?->id,
+                    ]));
+                @endphp
+                <a
+                    href="{{ $href }}"
+                    class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap {{ $isActive ? 'bg-violet-700 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100' }}"
+                >
+                    <i data-lucide="{{ $item['icon'] }}" class="w-4 h-4 shrink-0"></i>
+                    <span class="truncate">{{ $item['label'] }}</span>
                 </a>
             @endforeach
         </nav>
 
-        <div class="p-4 border-t border-white/10 space-y-2">
-            @if($selectedEvent)
-                <a href="{{ route('admin.presenter', $selectedEvent) }}" class="block w-full text-center px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold">
-                    Buka Mode Pemateri
+        <div class="p-3 border-t border-slate-200 bg-slate-50/70">
+            <div class="px-2 mb-2.5">
+                <div class="text-xs font-bold text-slate-900 truncate">{{ $user?->name ?? 'Admin' }}</div>
+                <div class="text-[11px] font-semibold text-violet-700">
+                    {{ $roleLabels[$user?->role ?? 'admin'] ?? ucfirst($user?->role ?? 'Admin') }}
+                </div>
+                <div class="text-[11px] text-slate-500 truncate">{{ $user?->email }}</div>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+                <a href="{{ route('portal') }}" class="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                    <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+                    Portal
                 </a>
-                <a href="{{ route('projector.stage', $selectedEvent) }}" target="_blank" class="block w-full text-center px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">
-                    Layar Proyektor ↗
-                </a>
-            @endif
-            <form action="{{ route('admin.logout') }}" method="POST">
-                @csrf
-                <button type="submit" class="w-full px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-xs font-bold cursor-pointer">
-                    Keluar ({{ auth()->user()->name }})
-                </button>
-            </form>
+                <form method="POST" action="{{ route('admin.logout') }}">
+                    @csrf
+                    <button type="submit" class="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white text-xs font-semibold text-rose-700 hover:bg-rose-50">
+                        <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                        Keluar
+                    </button>
+                </form>
+            </div>
         </div>
     </aside>
 
-    <!-- Main Area -->
-    <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-5">
-        @if(session('status'))
-            <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-bold">
-                {{ session('status') }}
+    {{-- Main Column --}}
+    <div class="flex-1 min-w-0 flex flex-col">
+        {{-- Sticky Top Bar --}}
+        <header class="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3 no-print">
+            <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                <button type="button" id="btn-open-sidebar" class="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 shrink-0">
+                    <i data-lucide="menu" class="w-4 h-4"></i>
+                </button>
+                <i data-lucide="bar-chart-3" class="w-4 h-4 text-violet-700 shrink-0 hidden sm:block"></i>
+                <form method="GET" action="{{ route('admin.dashboard') }}" class="min-w-0 flex-1 max-w-md">
+                    <input type="hidden" name="tab" value="{{ $tab }}">
+                    <select
+                        name="event_id"
+                        onchange="this.form.submit()"
+                        aria-label="Pilih Kegiatan Aktif"
+                        class="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-600 focus:border-violet-600 truncate"
+                    >
+                        @forelse($events as $ev)
+                            <option value="{{ $ev->id }}" @selected($selectedEvent && $selectedEvent->id === $ev->id)>
+                                {{ $ev->title }} ({{ $ev->access_code }})
+                            </option>
+                        @empty
+                            <option value="">Belum ada kegiatan</option>
+                        @endforelse
+                    </select>
+                </form>
             </div>
-        @endif
 
-        @if($errors->any())
-            <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm space-y-1">
-                @foreach($errors->all() as $err)
-                    <div class="font-semibold">• {{ $err }}</div>
-                @endforeach
+            <div class="flex items-center gap-2 shrink-0">
+                @if($selectedEvent)
+                    <a href="{{ route('projector.stage', $selectedEvent) }}" target="_blank" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap">
+                        <i data-lucide="monitor" class="w-3.5 h-3.5"></i>
+                        Proyektor
+                    </a>
+                    <a href="{{ route('admin.dashboard', ['tab' => 'live', 'event_id' => $selectedEvent->id]) }}" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-700 text-white text-xs sm:text-sm font-semibold hover:bg-violet-800 whitespace-nowrap">
+                        <i data-lucide="radio" class="w-3.5 h-3.5"></i>
+                        Kendali Live
+                    </a>
+                @endif
             </div>
-        @endif
+        </header>
 
-        @if(in_array($tab, ['overview', 'live', 'events'], true))
-            @include('admin.partials.overview_live_events')
-        @elseif(in_array($tab, ['participants', 'presentations'], true))
-            @include('admin.partials.participants_presentations')
-        @elseif(in_array($tab, ['quizzes', 'game'], true))
-            @include('admin.partials.quizzes_game')
-        @else
-            @include('admin.partials.media_reports_settings')
-        @endif
-    </main>
+        {{-- Flash Status & Validation Errors --}}
+        <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 space-y-3 no-print">
+            @if(session('status'))
+                <div class="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-800 font-medium flex items-center justify-between gap-3">
+                    <span class="inline-flex items-center gap-2">
+                        <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+                        {{ session('status') }}
+                    </span>
+                    <button type="button" onclick="this.parentElement.remove()" class="text-emerald-700 hover:text-emerald-900">
+                        <i data-lucide="x" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            @endif
+
+            @if($errors->any())
+                <div class="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-800">
+                    <div class="font-semibold flex items-center gap-1.5 mb-1">
+                        <i data-lucide="alert-circle" class="w-4 h-4 text-rose-600"></i>
+                        Periksa kembali data yang dikirim:
+                    </div>
+                    <ul class="list-disc list-inside text-xs space-y-0.5">
+                        @foreach($errors->all() as $err)
+                            <li>{{ $err }}</li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
+        </div>
+
+        {{-- Active Tab Content --}}
+        <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6">
+            @if(in_array($tab, ['overview', 'live', 'events'], true))
+                @include('admin.partials.overview_live_events')
+            @elseif(in_array($tab, ['participants', 'presentations'], true))
+                @include('admin.partials.participants_presentations')
+            @elseif(in_array($tab, ['quizzes', 'game'], true))
+                @include('admin.partials.quizzes_game')
+            @else
+                @include('admin.partials.media_reports_settings')
+            @endif
+        </main>
+    </div>
 </div>
+
+@push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const sidebar = document.getElementById('admin-sidebar');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    const openBtn = document.getElementById('btn-open-sidebar');
+    const closeBtn = document.getElementById('btn-close-sidebar');
+
+    function openDrawer() {
+        sidebar.classList.remove('-translate-x-full');
+        backdrop.classList.remove('hidden');
+    }
+    function closeDrawer() {
+        sidebar.classList.add('-translate-x-full');
+        backdrop.classList.add('hidden');
+    }
+    if (openBtn) openBtn.addEventListener('click', openDrawer);
+    if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
+    if (backdrop) backdrop.addEventListener('click', closeDrawer);
+});
+</script>
+@endpush
 @endsection

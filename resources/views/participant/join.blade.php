@@ -1,43 +1,82 @@
 @extends('layouts.app')
 
-@section('title', 'Gabung Peserta - ' . ($settings->app_name ?? 'NusantaraEdu Live'))
+@section('title', 'Masuk Ruang Kegiatan — ' . ($settings->app_name ?? 'NusantaraEdu Live'))
 
 @section('content')
-<div class="min-h-screen bg-gradient-to-br from-indigo-950 via-violet-950 to-slate-950 text-white flex items-center justify-center p-4">
-    <div class="w-full max-w-md bg-white/10 backdrop-blur-xl border border-white/15 rounded-3xl p-7 shadow-2xl space-y-6">
-        <div class="flex items-center justify-between">
-            <a href="{{ route('portal') }}" class="text-xs font-bold text-indigo-200 hover:text-white">← Kembali ke Beranda</a>
-            <span class="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-200 text-[11px] font-bold">Mode Peserta</span>
-        </div>
+<div class="min-h-screen bg-slate-50 flex flex-col">
+    {{-- Top Bar --}}
+    <header class="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-4">
+        <a href="{{ route('portal') }}" class="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-violet-700 transition-colors">
+            <i data-lucide="arrow-left" class="w-4 h-4"></i>
+            Kembali ke Beranda
+        </a>
+        <span class="font-display font-bold text-sm sm:text-base text-slate-900 truncate">
+            {{ $settings->app_name }}
+        </span>
+    </header>
 
-        <div class="space-y-1">
-            <h1 class="font-display text-2xl font-bold">Gabung Kegiatan Pelatihan</h1>
-            <p class="text-sm text-indigo-200">Masukkan kode kegiatan yang diberikan oleh pemateri atau panitia.</p>
-        </div>
-
-        <form action="{{ route('participant.lookup') }}" method="POST" class="space-y-4">
-            @csrf
-            <div>
-                <label for="access_code" class="block text-xs font-bold uppercase tracking-wider text-indigo-200 mb-2">Kode Kegiatan</label>
-                <input
-                    id="access_code"
-                    name="access_code"
-                    type="text"
-                    required
-                    autofocus
-                    value="{{ old('access_code', $prefillCode) }}"
-                    placeholder="Contoh: DEMO26"
-                    class="w-full px-4 py-3.5 rounded-xl bg-slate-950/60 border border-white/20 text-white font-mono text-lg font-bold uppercase tracking-widest focus:outline-none focus:ring-2 focus:ring-amber-400"
-                >
-                @error('access_code')
-                    <p class="mt-2 text-sm text-rose-300 font-semibold">{{ $message }}</p>
-                @enderror
+    {{-- Centered Card --}}
+    <main class="flex-1 flex items-center justify-center p-6">
+        <div class="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+            <div class="w-11 h-11 rounded-xl bg-violet-50 text-violet-700 flex items-center justify-center mb-4">
+                <i data-lucide="users" class="w-5 h-5"></i>
             </div>
+            <h1 class="font-display text-2xl font-bold text-slate-900">Masuk Ruang Kegiatan</h1>
+            <p class="mt-1.5 text-sm text-slate-600 leading-relaxed">
+                Masukkan kode akses kegiatan yang dibagikan oleh panitia atau pemateri.
+            </p>
 
-            <button type="submit" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold shadow-lg transition cursor-pointer">
-                Periksa Kode Kegiatan
-            </button>
-        </form>
-    </div>
+            @if($errors->any())
+                <div class="mt-4 rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700">
+                    {{ $errors->first() }}
+                </div>
+            @endif
+
+            <form method="POST" action="{{ route('participant.lookup') }}" class="mt-6 space-y-4">
+                @csrf
+                <div>
+                    <label for="access_code" class="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Kode Akses Kegiatan
+                    </label>
+                    <input
+                        id="access_code"
+                        type="text"
+                        name="access_code"
+                        value="{{ old('access_code', $prefillCode) }}"
+                        placeholder="Contoh: GTK2026"
+                        autocomplete="off"
+                        autofocus
+                        required
+                        class="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-lg font-mono-nums font-bold uppercase tracking-widest text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600 focus:border-violet-600"
+                    >
+                </div>
+
+                <button
+                    type="submit"
+                    class="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-violet-700 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-800 transition-colors"
+                >
+                    Lanjutkan
+                    <i data-lucide="arrow-right" class="w-4 h-4"></i>
+                </button>
+            </form>
+
+            <div class="mt-6 pt-5 border-t border-slate-200">
+                <p class="text-xs text-slate-500 text-center mb-3">
+                    Ingin mencoba simulasi tanpa kode panitia?
+                </p>
+                <form method="POST" action="{{ route('participant.lookup') }}">
+                    @csrf
+                    <input type="hidden" name="access_code" value="DEMO26">
+                    <button
+                        type="submit"
+                        class="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-50 border border-blue-200 px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100 transition-colors"
+                    >
+                        <i data-lucide="sparkles" class="w-4 h-4"></i>
+                        Buka Simulasi Pratinjau (DEMO26)
+                    </button>
+                </form>
+            </div>
+        </div>
+    </main>
 </div>
 @endsection
