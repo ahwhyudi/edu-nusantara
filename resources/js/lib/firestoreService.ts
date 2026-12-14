@@ -135,12 +135,21 @@ const appSettingsListeners = new Set<(settings: AppSettings) => void>();
 let lastAdminEventsVersion: number | null = null;
 let lastAdminEventsList: TrainingEvent[] | null = null;
 let visibilityBound = false;
+let backgroundPollingPauseDepth = 0;
+
+export function setBackgroundPollingPaused(paused: boolean): void {
+  if (paused) {
+    backgroundPollingPauseDepth += 1;
+  } else {
+    backgroundPollingPauseDepth = Math.max(0, backgroundPollingPauseDepth - 1);
+  }
+}
 
 function ensureVisibilityListener() {
   if (visibilityBound || typeof document === 'undefined') return;
   visibilityBound = true;
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
+    if (!document.hidden && backgroundPollingPauseDepth === 0) {
       refreshAllActiveHubs(false);
     }
   });
@@ -149,6 +158,7 @@ function ensureVisibilityListener() {
 async function fetchHubData(eventId: string, force = false) {
   const hub = eventHubs.get(eventId);
   if (!hub || hub.inFlight || hub.listeners.size === 0) return;
+  if (!force && backgroundPollingPauseDepth > 0) return;
   if (!force && typeof document !== 'undefined' && document.hidden) return;
   hub.inFlight = true;
   try {
@@ -204,6 +214,7 @@ function refreshAllActiveHubs(force = true) {
 
 async function refreshAdminEventsList(force = false) {
   if (adminEventListeners.size === 0) return;
+  if (!force && backgroundPollingPauseDepth > 0) return;
   if (!force && typeof document !== 'undefined' && document.hidden) return;
   try {
     const qs =

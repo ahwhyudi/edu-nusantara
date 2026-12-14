@@ -86,6 +86,26 @@ export function getCsrfToken(): string {
   return '';
 }
 
+export async function refreshSessionCsrf(): Promise<string> {
+  try {
+    const resp = await fetch('/app-api/auth/me', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (resp.ok) {
+      const data = (await resp.json()) as { csrfToken?: string };
+      if (data?.csrfToken) {
+        setCsrfToken(data.csrfToken);
+        return data.csrfToken;
+      }
+    }
+  } catch {
+    // ignore network failure while refreshing CSRF
+  }
+  return getCsrfToken();
+}
+
 export function getLaravelBootUser(): LaravelAuthUser | null {
   return currentUser;
 }

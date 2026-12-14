@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -58,6 +58,7 @@ export function PresentationUploadModal({
   onPublished,
 }: PresentationUploadModalProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [cachedFileBlob, setCachedFileBlob] = useState<Blob | null>(null);
   const [deckTitle, setDeckTitle] = useState('');
   const [conversionEngine, setConversionEngine] = useState<ConversionEngine>('pdfjs');
   const [pages, setPages] = useState<ProcessedSlidePage[]>([]);
@@ -71,9 +72,14 @@ export function PresentationUploadModal({
   const [stageText, setStageText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [canOfferFirestoreFallback, setCanOfferFirestoreFallback] = useState(false);
+  const uploadAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
+      return;
+    }
     fetch('/app-api/presentation/capabilities', { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { libreofficeAvailable?: boolean } | null) => {
@@ -87,7 +93,10 @@ export function PresentationUploadModal({
   if (!open) return null;
 
   const resetState = () => {
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
     setSelectedFile(null);
+    setCachedFileBlob(null);
     setDeckTitle('');
     setPages([]);
     setFocusedLocalId(null);
@@ -99,7 +108,14 @@ export function PresentationUploadModal({
   };
 
   const handleClose = () => {
-    if (processing || publishing) return;
+    if (processing) return;
+    if (publishing) {
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
+      setPublishing(false);
+      setStageText('');
+      return;
+    }
     resetState();
     onClose();
   };
@@ -117,6 +133,7 @@ export function PresentationUploadModal({
     }
 
     setSelectedFile(file);
+    setCachedFileBlob(null);
     const baseName = file.name.replace(/\.(pptx|pdf)$/i, '').replace(/[_-]+/g, ' ').trim();
     setDeckTitle(baseName || 'Materi Presentasi');
     setPages([]);
@@ -124,6 +141,17 @@ export function PresentationUploadModal({
     setProcessing(true);
 
     try {
+      // Snapshot file bytes into RAM immediately so OS file locks never stall later upload
+      const rawBytes = await file.arrayBuffer();
+      const snapshotBlob = new Blob([rawBytes], {
+        type:
+          file.type ||
+          (lower.endsWith('.pptx')
+            ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+            : 'application/pdf'),
+      });
+      setCachedFileBlob(snapshotBlob);
+
       const result = await processPresentationFile(file, (msg) => {
         setStageText(msg);
       });
@@ -134,6 +162,7 @@ export function PresentationUploadModal({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal memproses file presentasi.');
       setSelectedFile(null);
+      setCachedFileBlob(null);
     } finally {
       setProcessing(false);
     }
@@ -158,14 +187,24 @@ export function PresentationUploadModal({
     setErrorMsg('');
     setCanOfferFirestoreFallback(false);
     const deckId = makeSafeId('dck');
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
 
     try {
-      setStageText('Mengunggah file asli ke Storage Laravel (0%)...');
+      setStageText('Mengunggah file asli ke penyimpanan server (0%)...');
+      const originalSource = cachedFileBlob ?? selectedFile;
       const originalUpload = await uploadOriginalPresentationFile(
         eventId,
         deckId,
-        selectedFile,
-        (pct) => setStageText(`Mengunggah file asli ke Storage Laravel (${pct}%)...`)
+        originalSource,
+        (pct) => {
+          if (pct >= 96 && pct < 100) {
+            setStageText('Menyimpan file asli di server (96%)...');
+          } else {
+            setStageText(`Mengunggah file asli ke penyimpanan server (${pct}%)...`);
+          }
+        },
+        { signal: controller.signal, fileName: selectedFile.name }
       );
 
       const uploadedPages: Array<{
@@ -179,6 +218,9 @@ export function PresentationUploadModal({
       }> = [];
 
       for (let i = 0; i < chosen.length; i += 1) {
+        if (controller.signal.aborted) {
+          throw new StorageUploadError('canceled', 'Unggahan dibatalkan oleh pengguna.', false);
+        }
         const pg = chosen[i];
         setStageText(`Mengunggah gambar & thumbnail slide ${i + 1} dari ${chosen.length}...`);
         const assets = await uploadRenderedSlideAssets(
@@ -186,7 +228,8 @@ export function PresentationUploadModal({
           deckId,
           i + 1,
           pg.slideImageBlob,
-          pg.thumbnailBlob
+          pg.thumbnailBlob,
+          { signal: controller.signal }
         );
         uploadedPages.push({
           pageNumber: i + 1,
@@ -235,6 +278,9 @@ export function PresentationUploadModal({
         err instanceof StorageUploadError ? err.canOfferFirestoreFallback : false
       );
     } finally {
+      if (uploadAbortRef.current === controller) {
+        uploadAbortRef.current = null;
+      }
       setPublishing(false);
       setStageText('');
     }
@@ -299,14 +345,14 @@ export function PresentationUploadModal({
           <div>
             <h2 className="text-lg font-bold text-slate-900">Upload Materi Presentasi (.PPTX / .PDF)</h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              File asli disimpan di Storage Laravel. Halaman dirender menjadi slide HD + thumbnail agar tampil identik di layar peserta.
+              File asli disimpan di penyimpanan server. Halaman dirender menjadi slide HD + thumbnail agar tampil identik di layar peserta.
             </p>
           </div>
           <button
             type="button"
             onClick={handleClose}
-            disabled={processing || publishing}
-            aria-label="Tutup modal upload materi"
+            disabled={processing}
+            aria-label={publishing ? 'Batalkan unggahan materi' : 'Tutup modal upload materi'}
             className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-40"
           >
             <X className="w-5 h-5" />
@@ -609,10 +655,10 @@ export function PresentationUploadModal({
             <button
               type="button"
               onClick={handleClose}
-              disabled={processing || publishing}
+              disabled={processing}
               className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
             >
-              Batal
+              {publishing ? 'Batalkan Unggahan' : 'Batal'}
             </button>
             <button
               type="button"

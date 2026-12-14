@@ -229,7 +229,23 @@ function MainApp() {
 
       {/* Hero Split */}
       <main id="beranda" className="flex-1">
-        <section className="max-w-7xl mx-auto px-6 py-10 lg:py-14">
+        {/* Virtual Host Intro Stage */}
+        <section id="pemandu" className="max-w-7xl mx-auto px-6 py-10 lg:py-14">
+          <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-slate-600">
+            <Bot className="w-4 h-4 text-violet-700" />
+            Pemandu Virtual 2D dengan Suara Bahasa Indonesia (Text-to-Speech)
+          </div>
+          <VirtualHostsStage
+            hostAName={appSettings.hostAName}
+            hostBName={appSettings.hostBName}
+            speaker="both"
+            expression="happy"
+            dialogText="Halo, Bapak dan Ibu Guru! Selamat datang di kegiatan pelatihan hari ini."
+            secondaryDialogText="Sudah siap belajar, bermain, dan mengumpulkan poin?"
+            ttsRate={appSettings.defaultTtsRate ?? 1.0}
+          />
+        </section>
+        <section className="max-w-7xl mx-auto px-6 pb-14">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
             <div className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-7 sm:p-10 flex flex-col justify-between">
               <div>
@@ -347,22 +363,7 @@ function MainApp() {
           </div>
         </section>
 
-        {/* Virtual Host Intro Stage */}
-        <section id="pemandu" className="max-w-7xl mx-auto px-6 pb-14">
-          <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-slate-600">
-            <Bot className="w-4 h-4 text-violet-700" />
-            Pemandu Virtual 2D dengan Suara Bahasa Indonesia (Text-to-Speech)
-          </div>
-          <VirtualHostsStage
-            hostAName={appSettings.hostAName}
-            hostBName={appSettings.hostBName}
-            speaker="both"
-            expression="happy"
-            dialogText="Halo, Bapak dan Ibu Guru! Selamat datang di kegiatan pelatihan hari ini."
-            secondaryDialogText="Sudah siap belajar, bermain, dan mengumpulkan poin?"
-            ttsRate={appSettings.defaultTtsRate ?? 1.0}
-          />
-        </section>
+        
       </main>
 
       <footer className="bg-white border-t border-slate-200 py-5 px-6">

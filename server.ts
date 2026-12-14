@@ -2303,6 +2303,18 @@ async function createServer() {
     app.use(vite.middlewares);
   }
 
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (err instanceof multer.MulterError) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ message: 'Ukuran berkas melebihi batas maksimal 50 MB di server.' });
+        return;
+      }
+      res.status(400).json({ message: `Gagal membaca berkas unggahan: ${err.message}` });
+      return;
+    }
+    next(err);
+  });
+
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`NusantaraEdu Live server listening on http://0.0.0.0:${PORT}`);
   });
