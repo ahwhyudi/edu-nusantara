@@ -99,6 +99,59 @@ class EventController extends Controller
         return back()->with('status', 'Data kegiatan berhasil diperbarui.');
     }
 
+    public function duplicate(Request $request, TrainingEvent $event): RedirectResponse
+    {
+        $suffix = strtoupper(substr(bin2hex(random_bytes(2)), 0, 3));
+        $newCode = substr(preg_replace('/[^A-Z0-9]/', '', strtoupper($event->access_code)) ?: 'EVT', 0, 12).$suffix;
+
+        $copy = TrainingEvent::create([
+            'title' => $event->title.' (Salinan)',
+            'description' => $event->description,
+            'event_date' => $event->event_date,
+            'access_code' => $newCode,
+            'status' => 'draft',
+            'require_pin' => $event->require_pin,
+            'owner_id' => $request->user()->id,
+            'participant_count' => 0,
+        ]);
+
+        LiveSession::create(['event_id' => $copy->id]);
+        $origCfg = CodingGameConfig::where('event_id', $event->id)->first();
+        CodingGameConfig::create([
+            'event_id' => $copy->id,
+            'enabled_levels' => $origCfg?->enabled_levels ?? ['level-1', 'level-2', 'level-3', 'level-4', 'level-5'],
+            'base_level_points' => $origCfg?->base_level_points ?? 150,
+            'efficiency_bonus' => $origCfg?->efficiency_bonus ?? 50,
+        ]);
+
+        foreach (CharacterDialog::where('event_id', $event->id)->get() as $d) {
+            CharacterDialog::create([
+                'event_id' => $copy->id,
+                'cue' => $d->cue,
+                'host_a_line' => $d->host_a_line,
+                'host_b_line' => $d->host_b_line,
+            ]);
+        }
+
+        foreach (AudioAsset::where('event_id', $event->id)->get() as $a) {
+            AudioAsset::create([
+                'event_id' => $copy->id,
+                'slot' => $a->slot,
+                'title' => $a->title,
+                'source_type' => $a->source_type,
+                'audio_url' => $a->audio_url,
+                'storage_path' => $a->storage_path,
+                'volume' => $a->volume,
+                'enabled' => $a->enabled,
+            ]);
+        }
+
+        $request->session()->put('admin_active_event_id', $copy->id);
+
+        return redirect()->route('admin.dashboard', ['event_id' => $copy->id, 'tab' => 'events'])
+            ->with('status', "Kegiatan diduplikasi dengan kode {$copy->access_code}.");
+    }
+
     public function destroy(TrainingEvent $event): RedirectResponse
     {
         $title = $event->title;

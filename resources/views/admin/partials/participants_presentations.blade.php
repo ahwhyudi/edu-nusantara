@@ -1,171 +1,615 @@
-@if($tab === 'participants' && $selectedEvent)
+@if(!$selectedEvent)
+    <div class="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
+        Pilih atau buat kegiatan terlebih dahulu untuk mengelola data ini.
+    </div>
+
+{{-- ===================================================================== --}}
+{{-- TAB: PARTICIPANTS (1:1 AdminParticipants.tsx)                         --}}
+{{-- ===================================================================== --}}
+@elseif($tab === 'participants')
+    @php
+        $groups = $participants->pluck('group_name')->filter()->unique()->sort()->values();
+    @endphp
     <div class="space-y-6">
-        <h1 class="font-display text-2xl font-bold text-slate-900">Daftar Peserta — {{ $selectedEvent->access_code }}</h1>
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+                <h1 class="font-display text-2xl font-bold text-slate-900">Database Peserta</h1>
+                <p class="text-sm text-slate-600 mt-0.5">
+                    Total <span class="font-mono-nums font-bold text-slate-900">{{ $participants->count() }}</span> peserta terdaftar &middot;
+                    <span class="text-emerald-700 font-semibold">{{ $participants->where('is_online', true)->count() }} online</span>
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <a href="{{ route('admin.participants.template', $selectedEvent) }}"
+                   class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    <i data-lucide="download" class="w-4 h-4"></i>
+                    Unduh Template CSV
+                </a>
+                <button type="button" onclick="document.getElementById('import-csv-panel').classList.toggle('hidden')"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100">
+                    <i data-lucide="upload" class="w-4 h-4"></i>
+                    Impor CSV
+                </button>
+                <button type="button" onclick="document.getElementById('add-participant-panel').classList.toggle('hidden')"
+                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800">
+                    <i data-lucide="user-plus" class="w-4 h-4"></i>
+                    Tambah Manual
+                </button>
+            </div>
+        </div>
 
-        <div class="grid lg:grid-cols-2 gap-5">
-            <form action="{{ route('admin.participants.store', $selectedEvent) }}" method="POST" class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
+        {{-- Import CSV Panel --}}
+        <div id="import-csv-panel" class="hidden bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+            <h2 class="font-display font-bold text-base text-slate-900 mb-1">Impor Massal Peserta (CSV)</h2>
+            <p class="text-xs text-slate-500 mb-4">
+                Format kolom: <code class="font-mono-nums bg-slate-100 px-1.5 py-0.5 rounded">kode_peserta, nama_lengkap, instansi, kota, provinsi, kelompok, pin</code>
+            </p>
+            <form method="POST" action="{{ route('admin.participants.import', $selectedEvent) }}" enctype="multipart/form-data" class="space-y-3">
                 @csrf
-                <h2 class="font-bold text-base">Tambah Peserta Satuan</h2>
-                <div class="grid sm:grid-cols-2 gap-3">
-                    <input type="text" name="participant_code" required placeholder="Kode (misal P009)" class="px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono uppercase">
-                    <input type="text" name="full_name" required placeholder="Nama Lengkap" class="px-3 py-2 rounded-xl border border-slate-300 text-sm">
-                    <input type="text" name="institution" required placeholder="Sekolah / Instansi" class="px-3 py-2 rounded-xl border border-slate-300 text-sm">
-                    <input type="text" name="city" placeholder="Kota / Kabupaten" class="px-3 py-2 rounded-xl border border-slate-300 text-sm">
-                    <input type="text" name="group_name" placeholder="Gugus / Kelompok" class="px-3 py-2 rounded-xl border border-slate-300 text-sm">
-                    <input type="text" name="pin" placeholder="PIN Opsional (misal 1234)" class="px-3 py-2 rounded-xl border border-slate-300 text-sm">
+                <input type="file" name="csv_file" accept=".csv,.txt" class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-violet-50 file:text-violet-700 hover:file:bg-violet-100">
+                <textarea name="csv_text" rows="4" placeholder="Atau tempel baris CSV langsung di sini..." class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-xs font-mono-nums"></textarea>
+                <div class="flex justify-end gap-2">
+                    <button type="button" onclick="document.getElementById('import-csv-panel').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700">Batal</button>
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700">Mulai Impor</button>
                 </div>
-                <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold cursor-pointer">
-                    + Simpan Peserta
-                </button>
-            </form>
-
-            <form action="{{ route('admin.participants.import', $selectedEvent) }}" method="POST" enctype="multipart/form-data" class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
-                @csrf
-                <h2 class="font-bold text-base">Impor Massal (CSV / Tempel Teks)</h2>
-                <p class="text-xs text-slate-500">Format kolom: <code>Kode, Nama Lengkap, Instansi, Kota, Provinsi, Gugus, PIN</code></p>
-                <input type="file" name="csv_file" accept=".csv,.txt" class="block w-full text-xs text-slate-600">
-                <textarea name="csv_text" rows="3" placeholder="P010, Rina Melati, SMA Negeri 2, Palembang, Sumatera Selatan, Gugus 1, 1234" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"></textarea>
-                <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer">
-                    Impor Data Peserta
-                </button>
             </form>
         </div>
 
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
-            <table class="w-full text-left text-sm">
-                <thead class="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
-                    <tr>
-                        <th class="py-3 px-4">Kode</th>
-                        <th class="py-3 px-4">Nama</th>
-                        <th class="py-3 px-4">Instansi</th>
-                        <th class="py-3 px-4">Status</th>
-                        <th class="py-3 px-4 text-right">Aksi</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                    @foreach($participants as $p)
-                        <tr>
-                            <td class="py-3 px-4 font-mono text-xs font-bold">{{ $p->participant_code }}</td>
-                            <td class="py-3 px-4 font-semibold text-slate-900">{{ $p->full_name }}</td>
-                            <td class="py-3 px-4 text-slate-600">{{ $p->institution }} @if($p->city) · {{ $p->city }} @endif</td>
-                            <td class="py-3 px-4">
-                                <span class="px-2 py-0.5 rounded-full text-[11px] font-bold {{ $p->is_online ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500' }}">
-                                    {{ $p->is_online ? 'Online' : 'Offline' }}
-                                </span>
-                            </td>
-                            <td class="py-3 px-4 text-right">
-                                <form action="{{ route('admin.participants.destroy', [$selectedEvent, $p]) }}" method="POST" onsubmit="return confirm('Hapus peserta ini?')">
-                                    @csrf
-                                    @method('DELETE')
-                                    <button type="submit" class="text-xs font-bold text-rose-600 hover:underline cursor-pointer">Hapus</button>
-                                </form>
-                            </td>
-                        </tr>
+        {{-- Add Manual Participant Panel --}}
+        <div id="add-participant-panel" class="hidden bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+            <h2 class="font-display font-bold text-base text-slate-900 mb-4">Tambah Peserta Manual</h2>
+            <form method="POST" action="{{ route('admin.participants.store', $selectedEvent) }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                @csrf
+                <input type="text" name="participant_code" required placeholder="Kode (mis. P011)" value="P{{ str_pad((string)($participants->count() + 1), 3, '0', STR_PAD_LEFT) }}" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono-nums uppercase">
+                <input type="text" name="full_name" required placeholder="Nama Lengkap & Gelar" class="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2">
+                <input type="text" name="institution" required placeholder="Sekolah / Instansi" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                <input type="text" name="city" placeholder="Kota / Kabupaten" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                <input type="text" name="province" placeholder="Provinsi" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                <input type="text" name="group_name" placeholder="Kelompok / Kelas" class="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                <input type="text" name="pin" placeholder="PIN Opsional (4-12 digit)" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono-nums">
+                <div class="sm:col-span-2 lg:col-span-4 flex justify-end gap-2 pt-1">
+                    <button type="button" onclick="document.getElementById('add-participant-panel').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700">Batal</button>
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800">Simpan Peserta</button>
+                </div>
+            </form>
+        </div>
+
+        {{-- Search & Group Filter + Table --}}
+        <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+            <div class="p-4 border-b border-slate-200 flex flex-col sm:flex-row gap-3">
+                <div class="relative flex-1">
+                    <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                    <input type="text" id="adm-part-search" placeholder="Cari nama, kode, atau instansi..." class="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-violet-600">
+                </div>
+                <select id="adm-part-group" class="rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-700">
+                    <option value="">Semua Kelompok</option>
+                    @foreach($groups as $g)
+                        <option value="{{ strtolower($g) }}">{{ $g }}</option>
                     @endforeach
-                </tbody>
-            </table>
+                </select>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm">
+                    <thead class="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+                        <tr>
+                            <th class="px-4 py-3 text-left">Kode</th>
+                            <th class="px-4 py-3 text-left">Nama Peserta</th>
+                            <th class="px-4 py-3 text-left">Instansi</th>
+                            <th class="px-4 py-3 text-left hidden md:table-cell">Wilayah</th>
+                            <th class="px-4 py-3 text-left hidden lg:table-cell">Kelompok</th>
+                            <th class="px-4 py-3 text-center">Status</th>
+                            <th class="px-4 py-3 text-right">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100" id="adm-part-tbody">
+                        @forelse($participants as $p)
+                            <tr data-part-row data-hay="{{ strtolower($p->participant_code.' '.$p->full_name.' '.$p->institution.' '.($p->city ?? '')) }}" data-group="{{ strtolower($p->group_name ?? '') }}" class="hover:bg-slate-50">
+                                <td class="px-4 py-3 font-mono-nums text-xs font-bold text-slate-700">{{ $p->participant_code }}</td>
+                                <td class="px-4 py-3 font-semibold text-slate-900">
+                                    {{ $p->full_name }}
+                                    @if($p->has_pin)
+                                        <span class="ml-1 inline-flex items-center text-amber-600" title="Dilindungi PIN"><i data-lucide="key-round" class="w-3 h-3"></i></span>
+                                    @endif
+                                </td>
+                                <td class="px-4 py-3 text-slate-600">{{ $p->institution }}</td>
+                                <td class="px-4 py-3 text-slate-500 text-xs hidden md:table-cell">{{ collect([$p->city, $p->province])->filter()->implode(', ') ?: '-' }}</td>
+                                <td class="px-4 py-3 text-slate-600 text-xs hidden lg:table-cell">{{ $p->group_name ?: '-' }}</td>
+                                <td class="px-4 py-3 text-center">
+                                    @if($p->is_online)
+                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
+                                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Online
+                                        </span>
+                                    @else
+                                        <span class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[11px] font-medium">Offline</span>
+                                    @endif
+                                </td>
+                                <td class="px-4 py-3 text-right whitespace-nowrap">
+                                    <button type="button" onclick="document.getElementById('edit-part-{{ $p->id }}').classList.toggle('hidden')" class="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100" title="Edit">
+                                        <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                                    </button>
+                                    <form method="POST" action="{{ route('admin.participants.destroy', [$selectedEvent, $p]) }}" class="inline" onsubmit="return confirm('Hapus peserta {{ addslashes($p->full_name) }}?')">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50" title="Hapus">
+                                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                            <tr id="edit-part-{{ $p->id }}" class="hidden bg-slate-50">
+                                <td colspan="7" class="px-4 py-3">
+                                    <form method="POST" action="{{ route('admin.participants.update', [$selectedEvent, $p]) }}" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                                        @csrf
+                                        @method('PUT')
+                                        <input type="text" name="participant_code" value="{{ $p->participant_code }}" required class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono-nums uppercase">
+                                        <input type="text" name="full_name" value="{{ $p->full_name }}" required class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2">
+                                        <input type="text" name="institution" value="{{ $p->institution }}" required class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                                        <input type="text" name="city" value="{{ $p->city }}" placeholder="Kota" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                                        <input type="text" name="province" value="{{ $p->province }}" placeholder="Provinsi" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                                        <input type="text" name="group_name" value="{{ $p->group_name }}" placeholder="Kelompok" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                                        <input type="text" name="pin" placeholder="PIN baru (opsional)" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono-nums">
+                                        <div class="sm:col-span-4 flex justify-end gap-2">
+                                            <button type="button" onclick="document.getElementById('edit-part-{{ $p->id }}').classList.add('hidden')" class="px-3 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700">Batal</button>
+                                            <button type="submit" class="px-3 py-1 rounded-lg bg-violet-700 text-white text-xs font-semibold">Simpan Perubahan</button>
+                                        </div>
+                                    </form>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="7" class="px-4 py-10 text-center text-slate-500 text-sm">Belum ada data peserta.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
         </div>
     </div>
-@elseif($tab === 'presentations' && $selectedEvent)
+
+    <script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const s = document.getElementById('adm-part-search');
+        const g = document.getElementById('adm-part-group');
+        const rows = Array.from(document.querySelectorAll('[data-part-row]'));
+        function filter() {
+            const q = (s && s.value || '').trim().toLowerCase();
+            const gv = (g && g.value || '').trim().toLowerCase();
+            rows.forEach((r) => {
+                const okQ = !q || (r.dataset.hay || '').includes(q);
+                const okG = !gv || (r.dataset.group || '') === gv;
+                r.classList.toggle('hidden', !(okQ && okG));
+            });
+        }
+        if (s) s.addEventListener('input', filter);
+        if (g) g.addEventListener('change', filter);
+    });
+    </script>
+
+{{-- ===================================================================== --}}
+{{-- TAB: PRESENTATIONS (1:1 AdminPresentations.tsx)                       --}}
+{{-- ===================================================================== --}}
+@elseif($tab === 'presentations')
+    @php
+        $tplLabels = [
+            'cover' => 'Sampul',
+            'intro' => 'Pengantar',
+            'main' => 'Materi Utama',
+            'image_explain' => 'Gambar & Penjelasan',
+            'video' => 'Video',
+            'discussion' => 'Diskusi',
+            'reflection' => 'Refleksi',
+            'conclusion' => 'Kesimpulan',
+        ];
+        $moduleFilter = trim((string) request()->query('module', 'ALL'));
+        $moduleGroups = $slides->groupBy(fn ($s) => trim((string) ($s->module_title ?? '')) ?: 'Materi Umum');
+        $visibleSlides = $moduleFilter === 'ALL'
+            ? $slides
+            : $slides->filter(fn ($s) => (trim((string) ($s->module_title ?? '')) ?: 'Materi Umum') === $moduleFilter)->values();
+
+        $activeEditSlideId = (int) request()->query('slide_id', 0);
+        $editSlide = ($activeEditSlideId ? $slides->firstWhere('id', $activeEditSlideId) : null)
+            ?? $visibleSlides->first()
+            ?? $slides->first();
+    @endphp
     <div class="space-y-6">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-            <h1 class="font-display text-2xl font-bold text-slate-900">Presentasi &amp; Materi Lokal</h1>
-            <a href="{{ route('admin.presenter', $selectedEvent) }}" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">
-                Buka Mode Pemateri →
-            </a>
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+                <h1 class="font-display text-2xl font-bold text-slate-900">Materi Presentasi</h1>
+                <p class="text-sm text-slate-600 mt-0.5">Unggah file PowerPoint (.PPTX) atau PDF (.PDF), atur urutan slide, dan tayangkan sinkron untuk <span class="font-semibold text-slate-900">{{ $selectedEvent->title }}</span>.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="document.getElementById('upload-deck-panel').classList.toggle('hidden')"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100">
+                    <i data-lucide="file-up" class="w-4 h-4"></i>
+                    Upload Materi (PPTX / PDF)
+                </button>
+                <button type="button" onclick="document.getElementById('new-slide-panel').classList.toggle('hidden')"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    <i data-lucide="plus" class="w-4 h-4"></i>
+                    Slide Baru
+                </button>
+                <a href="{{ route('admin.presenter', $selectedEvent) }}"
+                   class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800">
+                    <i data-lucide="play-circle" class="w-4 h-4"></i>
+                    Mode Pemateri
+                </a>
+            </div>
         </div>
 
-        <div class="grid lg:grid-cols-2 gap-5">
-            <!-- Upload PPTX/PDF -->
-            <form action="{{ route('admin.decks.upload', $selectedEvent) }}" method="POST" enctype="multipart/form-data" class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
-                @csrf
-                <h2 class="font-bold text-base">Unggah Materi PPTX / PDF ke Penyimpanan Lokal</h2>
-                <p class="text-xs text-slate-500">File asli disimpan aman di <code>storage/app/public/presentations/</code> dan slide otomatis dibuat.</p>
-                <input type="text" name="title" required placeholder="Judul Materi Presentasi" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm">
-                <input type="file" name="deck_file" accept=".pptx,.pdf" required class="block w-full text-xs text-slate-600">
-                <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold cursor-pointer">
-                    Unggah &amp; Konversi Slide
-                </button>
-            </form>
-
-            <!-- Create Manual Slide -->
-            <form action="{{ route('admin.slides.store', $selectedEvent) }}" method="POST" enctype="multipart/form-data" class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
-                @csrf
-                <h2 class="font-bold text-base">Tambah Slide Manual</h2>
-                <div class="grid sm:grid-cols-2 gap-2.5">
-                    <input type="text" name="title" required placeholder="Judul Slide" class="px-3 py-2 rounded-xl border border-slate-300 text-sm">
-                    <input type="text" name="module_title" placeholder="Nama Modul" class="px-3 py-2 rounded-xl border border-slate-300 text-sm">
-                    <select name="template" class="px-3 py-2 rounded-xl border border-slate-300 text-sm">
-                        @foreach(['cover','intro','main','image_explain','video','discussion','reflection','conclusion'] as $tpl)
-                            <option value="{{ $tpl }}">{{ ucfirst($tpl) }}</option>
-                        @endforeach
-                    </select>
-                    <input type="file" name="image_file" accept="image/*" class="text-xs">
+        {{-- Upload Deck Panel (Pure Laravel Multipart Upload) --}}
+        <div id="upload-deck-panel" class="{{ ($slides->isEmpty() || $errors->has('deck_file') || $errors->has('title')) ? '' : 'hidden' }} bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <h2 class="font-display font-bold text-base text-slate-900">Unggah File Presentasi (.PPTX / .PDF)</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Diproses langsung oleh server Laravel/PHP ke penyimpanan lokal agar slide materi langsung tampil di daftar slide, mode pemateri, proyektor, dan layar peserta.</p>
                 </div>
-                <textarea name="body_text" rows="2" placeholder="Isi teks materi slide..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"></textarea>
-                <input type="text" name="host_dialog" placeholder="Dialog Pemandu Virtual untuk slide ini (opsional)" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
-                <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer">
-                    + Tambah Slide
+                <button type="button" onclick="document.getElementById('upload-deck-panel').classList.add('hidden')" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+                    <i data-lucide="x" class="w-4 h-4"></i>
                 </button>
+            </div>
+
+            <form id="deck-upload-form" method="POST" action="{{ route('admin.decks.upload', $selectedEvent, false) }}" enctype="multipart/form-data" class="space-y-4">
+                @csrf
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Judul Materi / Modul Presentasi</label>
+                        <input id="deck-title-input" type="text" name="title" value="{{ old('title') }}" placeholder="Otomatis dari nama file jika dikosongkan" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">File Presentasi (.pdf / .pptx, maks 50 MB)</label>
+                        <input id="deck-file-input" type="file" name="deck_file" accept=".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation" required class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-violet-50 file:text-violet-700 hover:file:bg-violet-100">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label class="flex items-start gap-2.5 p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 text-xs text-emerald-950 cursor-pointer">
+                        <input id="chk-publish-live" type="checkbox" name="publish_live" value="1" checked class="mt-0.5 rounded border-emerald-400 text-emerald-700">
+                        <span><strong>Langsung tayangkan slide pertama</strong> materi baru ke layar peserta secara real-time.</span>
+                    </label>
+                    <label class="flex items-start gap-2.5 p-3 rounded-xl border border-amber-200 bg-amber-50/70 text-xs text-amber-950 cursor-pointer">
+                        <input id="chk-replace-existing" type="checkbox" name="replace_existing" value="1" checked class="mt-0.5 rounded border-amber-400 text-amber-700">
+                        <span><strong>Ganti semua slide lama</strong> dengan materi dari file yang diunggah ini.</span>
+                    </label>
+                </div>
+
+                <div class="flex justify-end gap-2">
+                    <button type="button" onclick="document.getElementById('upload-deck-panel').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700">Batal</button>
+                    <button id="btn-submit-deck" type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800 disabled:opacity-50">
+                        <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                        <span id="btn-submit-deck-label">Simpan &amp; Unggah Materi</span>
+                    </button>
+                </div>
             </form>
         </div>
 
-        <!-- Uploaded Decks -->
+        {{-- Pustaka File Materi Tersimpan (Always visible when decks exist) --}}
         @if($decks->isNotEmpty())
-            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
-                <h2 class="font-bold text-base">File Materi Terunggah</h2>
-                <div class="grid sm:grid-cols-2 gap-3">
+            <section class="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h2 class="text-sm font-bold text-slate-900">Pustaka File Materi Tersimpan ({{ $decks->count() }})</h2>
+                    <span class="text-xs text-slate-500">Klik Tayangkan untuk langsung memindahkan layar peserta ke materi ini</span>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                     @foreach($decks as $dk)
-                        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
-                            <div>
-                                <div class="font-bold text-sm text-slate-900">{{ $dk->title }}</div>
-                                <div class="text-xs text-slate-500 uppercase">{{ $dk->file_type }} · {{ $dk->page_count }} slide</div>
+                        @php $linkedCount = $slides->where('source_deck_id', $dk->id)->count(); @endphp
+                        <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-2">
+                                    <i data-lucide="{{ $dk->file_type === 'pptx' ? 'file-spreadsheet' : 'file-text' }}" class="w-4 h-4 {{ $dk->file_type === 'pptx' ? 'text-amber-600' : 'text-rose-600' }} shrink-0"></i>
+                                    <span class="text-sm font-bold text-slate-900 truncate">{{ $dk->title }}</span>
+                                </div>
+                                <div class="text-[11px] text-slate-600 mt-0.5 truncate">
+                                    {{ $dk->file_name }} &middot; {{ $linkedCount ?: $dk->page_count }} slide aktif
+                                </div>
                             </div>
-                            <div class="flex items-center gap-2">
-                                <a href="{{ $dk->original_file_url }}" target="_blank" class="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold">Unduh</a>
-                                <form action="{{ route('admin.decks.destroy', [$selectedEvent, $dk]) }}" method="POST" onsubmit="return confirm('Hapus file dan seluruh slide turunannya?')">
+                            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                                <form method="POST" action="{{ route('admin.decks.push', [$selectedEvent, $dk]) }}">
+                                    @csrf
+                                    <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700">
+                                        <i data-lucide="play" class="w-3 h-3"></i>
+                                        Tayangkan
+                                    </button>
+                                </form>
+                                <a href="{{ $dk->original_file_url }}" target="_blank" rel="noopener noreferrer" download="{{ $dk->file_name }}"
+                                   class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-100">
+                                    <i data-lucide="download" class="w-3 h-3"></i>
+                                    Unduh Asli
+                                </a>
+                                <form method="POST" action="{{ route('admin.decks.destroy', [$selectedEvent, $dk]) }}" onsubmit="return confirm('Hapus file materi {{ addslashes($dk->title) }} beserta seluruh slide turunannya?')">
                                     @csrf
                                     @method('DELETE')
-                                    <button type="submit" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold cursor-pointer">Hapus</button>
+                                    <button type="submit" class="p-1.5 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50" title="Hapus Deck">
+                                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                    </button>
                                 </form>
                             </div>
                         </div>
                     @endforeach
                 </div>
-            </div>
+            </section>
         @endif
 
-        <!-- Slide Cards -->
-        <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            @foreach($slides as $idx => $sl)
-                <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col justify-between gap-3">
-                    <div>
-                        <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
-                            <span class="font-mono font-bold">Slide #{{ $idx + 1 }}</span>
-                            <span>{{ $sl->template }}</span>
-                        </div>
-                        @if($sl->image_url)
-                            <img src="{{ $sl->image_url }}" class="w-full h-32 object-cover rounded-xl mb-2 bg-slate-900">
-                        @endif
-                        <div class="font-bold text-sm text-slate-900">{{ $sl->title }}</div>
-                        <p class="text-xs text-slate-500 line-clamp-2 mt-1">{{ $sl->body_text }}</p>
-                    </div>
-                    <div class="flex items-center justify-between pt-2 border-t border-slate-100">
-                        <form action="{{ route('admin.live-session.update', $selectedEvent) }}" method="POST">
-                            @csrf
-                            <input type="hidden" name="mode" value="presentation">
-                            <input type="hidden" name="active_slide_id" value="{{ $sl->id }}">
-                            <input type="hidden" name="active_slide_index" value="{{ $idx }}">
-                            <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold cursor-pointer">Tayangkan</button>
-                        </form>
-                        <form action="{{ route('admin.slides.destroy', [$selectedEvent, $sl]) }}" method="POST" onsubmit="return confirm('Hapus slide ini?')">
-                            @csrf
-                            @method('DELETE')
-                            <button type="submit" class="text-xs font-bold text-rose-600 cursor-pointer">Hapus</button>
-                        </form>
-                    </div>
+        {{-- New Slide Form --}}
+        <div id="new-slide-panel" class="hidden bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+            <h2 class="font-display font-bold text-base text-slate-900 mb-4">Tambah Slide Interaktif Baru</h2>
+            <form method="POST" action="{{ route('admin.slides.store', $selectedEvent) }}" enctype="multipart/form-data" class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                @csrf
+                <input type="text" name="title" required placeholder="Judul Slide" class="rounded-xl border border-slate-300 px-3.5 py-2 text-sm">
+                <input type="text" name="subtitle" placeholder="Subjudul (opsional)" class="rounded-xl border border-slate-300 px-3.5 py-2 text-sm">
+                <input type="text" name="module_title" placeholder="Nama Modul (mis. Modul 1)" class="rounded-xl border border-slate-300 px-3.5 py-2 text-sm">
+                <select name="template" class="rounded-xl border border-slate-300 px-3.5 py-2 text-sm">
+                    @foreach($tplLabels as $tk => $tl)
+                        <option value="{{ $tk }}">{{ $tl }}</option>
+                    @endforeach
+                </select>
+                <textarea name="body_text" rows="3" placeholder="Isi poin-poin materi slide..." class="md:col-span-2 rounded-xl border border-slate-300 px-3.5 py-2 text-sm"></textarea>
+                <div class="flex items-center gap-3">
+                    <label class="text-xs font-semibold text-slate-600 flex items-center gap-1.5">Latar: <input type="color" name="bg_color" value="#1E1B4B" class="w-8 h-8 rounded border border-slate-300"></label>
+                    <label class="text-xs font-semibold text-slate-600 flex items-center gap-1.5">Teks: <input type="color" name="text_color" value="#FFFFFF" class="w-8 h-8 rounded border border-slate-300"></label>
                 </div>
-            @endforeach
+                <input type="text" name="image_url" placeholder="URL Gambar atau pilih preset di editor" class="rounded-xl border border-slate-300 px-3.5 py-2 text-sm">
+                <input type="text" name="video_url" placeholder="URL YouTube / MP4 (opsional)" class="rounded-xl border border-slate-300 px-3.5 py-2 text-sm">
+                <input type="file" name="image_file" accept="image/*" class="text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:font-semibold">
+                <textarea name="presenter_notes" rows="2" placeholder="Catatan pemateri..." class="rounded-xl border border-slate-300 px-3.5 py-2 text-xs"></textarea>
+                <div class="space-y-1.5">
+                    <input type="text" name="host_dialog" placeholder="Dialog pemandu virtual untuk slide ini..." class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-xs">
+                    <select name="host_speaker" class="rounded-lg border border-slate-300 px-2.5 py-1 text-xs">
+                        <option value="A">{{ $settings->host_a_name }}</option>
+                        <option value="B">{{ $settings->host_b_name }}</option>
+                    </select>
+                </div>
+                <div class="md:col-span-2 flex justify-end gap-2">
+                    <button type="button" onclick="document.getElementById('new-slide-panel').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700">Batal</button>
+                    <button type="submit" class="px-4 py-2 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800">Tambah Slide</button>
+                </div>
+            </form>
+        </div>
+
+        {{-- Split Slide List + Live Editor --}}
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div class="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                <div class="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-500 px-1">
+                    <span>Daftar Slide</span>
+                    <span class="font-mono-nums">{{ $visibleSlides->count() }} / {{ $slides->count() }}</span>
+                </div>
+
+                @if($moduleGroups->count() > 1)
+                    <form method="GET" action="{{ route('admin.dashboard') }}">
+                        <input type="hidden" name="tab" value="presentations">
+                        <input type="hidden" name="event_id" value="{{ $selectedEvent->id }}">
+                        <select name="module" onchange="this.form.submit()" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium bg-white">
+                            <option value="ALL" @selected($moduleFilter === 'ALL')>Semua Materi ({{ $slides->count() }} slide)</option>
+                            @foreach($moduleGroups as $grpName => $grpSlides)
+                                <option value="{{ $grpName }}" @selected($moduleFilter === $grpName)>{{ $grpName }} ({{ $grpSlides->count() }} slide)</option>
+                            @endforeach
+                        </select>
+                    </form>
+                @endif
+
+                <div class="space-y-2.5 max-h-[640px] overflow-y-auto pr-0.5">
+                    @forelse($visibleSlides as $idx => $sl)
+                        @php
+                            $sel = $editSlide && $editSlide->id === $sl->id;
+                            $isLiveNow = $liveSession && $liveSession->mode === 'presentation' && (int) $liveSession->active_slide_id === (int) $sl->id;
+                            $thumbSrc = $sl->thumbnail_url ?: ($sl->render_mode === 'image_slide' ? $sl->image_url : null);
+                        @endphp
+                        <div class="rounded-xl border p-3 transition-colors {{ $sel ? 'border-violet-500 bg-violet-50/50' : 'border-slate-200 hover:bg-slate-50' }}">
+                            <a href="{{ route('admin.dashboard', array_filter(['tab' => 'presentations', 'event_id' => $selectedEvent->id, 'slide_id' => $sl->id, 'module' => $moduleFilter !== 'ALL' ? $moduleFilter : null])) }}"
+                               class="flex items-start gap-2.5">
+                                @if($thumbSrc)
+                                    <div class="w-16 h-10 rounded-md overflow-hidden border border-slate-200 bg-slate-900 shrink-0 mt-0.5">
+                                        <img src="{{ $thumbSrc }}" alt="Thumbnail {{ $sl->title }}" class="w-full h-full object-contain">
+                                    </div>
+                                @endif
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                                        <span class="font-mono-nums text-violet-700 font-bold">#{{ $idx + 1 }}</span>
+                                        <span>&middot;</span>
+                                        <span>{{ $sl->render_mode === 'image_slide' ? 'Halaman Dokumen' : ($tplLabels[$sl->template] ?? $sl->template) }}</span>
+                                        @if($isLiveNow)
+                                            <span class="text-emerald-700 font-bold">&middot; Tayang</span>
+                                        @endif
+                                    </div>
+                                    <div class="text-sm font-bold text-slate-900 mt-0.5 truncate">{{ $sl->title }}</div>
+                                    @if($sl->module_title)
+                                        <div class="text-[11px] text-slate-500 truncate">{{ $sl->module_title }}</div>
+                                    @endif
+                                </div>
+                            </a>
+                            <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
+                                <form method="POST" action="{{ route('admin.slides.push', [$selectedEvent, $sl]) }}">
+                                    @csrf
+                                    <button type="submit" class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold {{ $isLiveNow ? 'bg-emerald-600 text-white' : 'border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100' }}">
+                                        <i data-lucide="radio" class="w-3 h-3"></i>
+                                        {{ $isLiveNow ? 'Sedang Tayang' : 'Tayangkan' }}
+                                    </button>
+                                </form>
+                                <div class="flex items-center gap-1">
+                                    <form method="POST" action="{{ route('admin.slides.reorder', [$selectedEvent, $sl]) }}">
+                                        @csrf
+                                        <input type="hidden" name="direction" value="up">
+                                        <button type="submit" @disabled($idx === 0) class="p-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-30" title="Naik">
+                                            <i data-lucide="arrow-up" class="w-3 h-3"></i>
+                                        </button>
+                                    </form>
+                                    <form method="POST" action="{{ route('admin.slides.reorder', [$selectedEvent, $sl]) }}">
+                                        @csrf
+                                        <input type="hidden" name="direction" value="down">
+                                        <button type="submit" @disabled($idx === $visibleSlides->count() - 1) class="p-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-30" title="Turun">
+                                            <i data-lucide="arrow-down" class="w-3 h-3"></i>
+                                        </button>
+                                    </form>
+                                    <form method="POST" action="{{ route('admin.slides.duplicate', [$selectedEvent, $sl]) }}">
+                                        @csrf
+                                        <button type="submit" class="p-1 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100" title="Duplikasi">
+                                            <i data-lucide="copy" class="w-3 h-3"></i>
+                                        </button>
+                                    </form>
+                                    <form method="POST" action="{{ route('admin.slides.destroy', [$selectedEvent, $sl]) }}" onsubmit="return confirm('Hapus slide ini?')">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="p-1 rounded border border-rose-200 bg-white text-rose-600 hover:bg-rose-50" title="Hapus">
+                                            <i data-lucide="trash-2" class="w-3 h-3"></i>
+                                        </button>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+                    @empty
+                        <div class="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                            Belum ada slide. Klik <strong>Upload Materi (PPTX / PDF)</strong> atau <strong>Slide Baru</strong>.
+                        </div>
+                    @endforelse
+                </div>
+            </div>
+
+            <div class="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-5">
+                @if($editSlide)
+                    {{-- Live Preview (supports PNG/SVG slides + native PDF object viewer with SVG fallback) --}}
+                    @if($editSlide->render_mode === 'image_slide' && $editSlide->image_url)
+                        @php
+                            $isPdfSvgSlide = str_ends_with(strtolower((string) $editSlide->image_url), '.svg')
+                                && $editSlide->attachment_url
+                                && str_ends_with(strtolower((string) $editSlide->attachment_url), '.pdf');
+                        @endphp
+                        <div class="rounded-xl overflow-hidden border border-slate-200 aspect-video bg-slate-950 flex items-center justify-center">
+                            @if($isPdfSvgSlide)
+                                <object data="{{ $editSlide->attachment_url }}#page={{ (int) ($editSlide->page_number ?: 1) }}&toolbar=0&navpanes=0&view=Fit" type="application/pdf" class="w-full h-full">
+                                    <img src="{{ $editSlide->image_url }}" alt="{{ $editSlide->title }}" class="w-full h-full object-contain">
+                                </object>
+                            @else
+                                <img src="{{ $editSlide->image_url }}" alt="{{ $editSlide->title }}" class="w-full h-full object-contain">
+                            @endif
+                        </div>
+                    @else
+                        <div class="rounded-xl overflow-hidden border border-slate-200 aspect-video flex flex-col justify-center p-6 sm:p-9"
+                             style="background-color: {{ $editSlide->bg_color ?: '#1E1B4B' }}; color: {{ $editSlide->text_color ?: '#FFFFFF' }}">
+                            @if($editSlide->module_title)
+                                <p class="text-[11px] font-semibold uppercase tracking-widest opacity-75 mb-1">{{ $editSlide->module_title }}</p>
+                            @endif
+                            <h3 class="font-display text-xl sm:text-3xl font-extrabold leading-tight">{{ $editSlide->title }}</h3>
+                            @if($editSlide->subtitle)
+                                <p class="mt-2 text-sm sm:text-base opacity-90">{{ $editSlide->subtitle }}</p>
+                            @endif
+                            @if($editSlide->body_text)
+                                <p class="mt-3 text-xs sm:text-sm opacity-85 whitespace-pre-line line-clamp-5">{{ $editSlide->body_text }}</p>
+                            @endif
+                        </div>
+                    @endif
+
+                    {{-- Full Slide Editor Form --}}
+                    <form method="POST" action="{{ route('admin.slides.update', [$selectedEvent, $editSlide]) }}" enctype="multipart/form-data" class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                        @csrf
+                        @method('PUT')
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Judul Slide</label>
+                            <input type="text" name="title" value="{{ $editSlide->title }}" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Subjudul</label>
+                            <input type="text" name="subtitle" value="{{ $editSlide->subtitle }}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Modul / Nama Materi</label>
+                            <input type="text" name="module_title" value="{{ $editSlide->module_title }}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-700 mb-1">Mode Tampilan</label>
+                                <select name="render_mode" class="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-medium bg-white">
+                                    <option value="template" @selected($editSlide->render_mode !== 'image_slide')>Template Teks</option>
+                                    <option value="image_slide" @selected($editSlide->render_mode === 'image_slide')>Gambar Penuh (PPTX/PDF)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-700 mb-1">Template Slide</label>
+                                <select name="template" class="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-medium bg-white">
+                                    @foreach($tplLabels as $tk => $tl)
+                                        <option value="{{ $tk }}" @selected($editSlide->template === $tk)>{{ $tl }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        </div>
+                        <div class="md:col-span-2">
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Konten / Poin Materi</label>
+                            <textarea name="body_text" rows="4" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">{{ $editSlide->body_text }}</textarea>
+                        </div>
+                        <div class="flex items-center gap-4">
+                            <label class="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                                Latar:
+                                <input type="color" name="bg_color" value="{{ $editSlide->bg_color ?: '#1E1B4B' }}" class="w-8 h-8 rounded border border-slate-300">
+                            </label>
+                            <label class="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                                Teks:
+                                <input type="color" name="text_color" value="{{ $editSlide->text_color ?: '#FFFFFF' }}" class="w-8 h-8 rounded border border-slate-300">
+                            </label>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">URL Video (YouTube / MP4)</label>
+                            <input type="text" name="video_url" value="{{ $editSlide->video_url }}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">
+                        </div>
+                        <div class="md:col-span-2 space-y-1.5">
+                            <label class="block text-xs font-semibold text-slate-700">Gambar Slide (URL, Unggah, atau Preset)</label>
+                            <div class="flex flex-wrap gap-2">
+                                <input id="edit-slide-img-url" type="text" name="image_url" value="{{ $editSlide->image_url }}" class="flex-1 min-w-[200px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs">
+                                <button type="button" onclick="document.getElementById('edit-slide-img-url').value='{{ asset('images/slide_digital_pedagogy_1796018506127.jpg') }}'" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">Preset Pedagogi</button>
+                                <button type="button" onclick="document.getElementById('edit-slide-img-url').value='{{ asset('images/slide_coding_logic_1796018505629.jpg') }}'" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">Preset Koding</button>
+                            </div>
+                            <input type="file" name="image_file" accept="image/*" class="text-xs text-slate-600 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-100 file:font-semibold">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Catatan Pemateri</label>
+                            <textarea name="presenter_notes" rows="2" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">{{ $editSlide->presenter_notes }}</textarea>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Dialog Pemandu Virtual</label>
+                            <textarea name="host_dialog" rows="2" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs">{{ $editSlide->host_dialog }}</textarea>
+                            <select name="host_speaker" class="mt-1.5 rounded-lg border border-slate-300 px-2.5 py-1 text-xs">
+                                <option value="A" @selected($editSlide->host_speaker !== 'B')>{{ $settings->host_a_name }}</option>
+                                <option value="B" @selected($editSlide->host_speaker === 'B')>{{ $settings->host_b_name }}</option>
+                            </select>
+                        </div>
+                        <div class="md:col-span-2 flex flex-wrap justify-end gap-2 pt-2">
+                            <button type="submit" name="push_live" value="1" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs sm:text-sm font-semibold hover:bg-emerald-700">
+                                <i data-lucide="radio" class="w-4 h-4"></i>
+                                Simpan &amp; Tayangkan Live
+                            </button>
+                            <button type="submit" class="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-violet-700 text-white text-xs sm:text-sm font-semibold hover:bg-violet-800">
+                                <i data-lucide="save" class="w-4 h-4"></i>
+                                Simpan Perubahan Slide
+                            </button>
+                        </div>
+                    </form>
+                @else
+                    <div class="py-16 text-center text-sm text-slate-500">
+                        Pilih slide di sebelah kiri atau unggah file PDF/PPTX untuk mulai menampilkan materi.
+                    </div>
+                @endif
+            </div>
         </div>
     </div>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const form = document.getElementById('deck-upload-form');
+        const fileInput = document.getElementById('deck-file-input');
+        const titleInput = document.getElementById('deck-title-input');
+        const submitBtn = document.getElementById('btn-submit-deck');
+        const submitLabel = document.getElementById('btn-submit-deck-label');
+        if (!form || !fileInput) return;
+
+        fileInput.addEventListener('change', function () {
+            const file = fileInput.files && fileInput.files[0];
+            if (file && titleInput && !titleInput.value.trim()) {
+                titleInput.value = file.name.replace(/\.(pptx|pdf)$/i, '').replace(/[_-]+/g, ' ').trim() || 'Materi Presentasi';
+            }
+        });
+
+        form.addEventListener('submit', function () {
+            if (submitBtn) submitBtn.disabled = true;
+            if (submitLabel) submitLabel.textContent = 'Mengunggah & Memproses di Server...';
+        });
+    });
+    </script>
 @endif

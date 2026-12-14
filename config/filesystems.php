@@ -9,6 +9,7 @@ return [
             'root' => storage_path('app/private'),
             'serve' => true,
             'throw' => false,
+            'report' => false,
         ],
         'public' => [
             'driver' => 'local',
@@ -16,6 +17,7 @@ return [
             'url' => env('APP_URL', 'http://127.0.0.1:8000').'/storage',
             'visibility' => 'public',
             'throw' => false,
+            'report' => false,
         ],
     ],
 

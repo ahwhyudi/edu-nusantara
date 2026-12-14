@@ -49,7 +49,7 @@ class MediaAndHostController extends Controller
 
         if ($request->hasFile('audio_file')) {
             $storagePath = $request->file('audio_file')->store("audio/{$event->id}", 'public');
-            $audioUrl = Storage::disk('public')->url($storagePath);
+            $audioUrl = \App\Services\PresentationProcessorService::publicStorageUrl($storagePath);
             $data['source_type'] = 'upload';
         }
 

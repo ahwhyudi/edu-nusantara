@@ -9,7 +9,7 @@ class AppSetting extends Model
     protected $fillable = [
         'app_name',
         'tagline',
-        'logo_url',
+        'logo_path',
         'primary_color',
         'host_a_name',
         'host_b_name',

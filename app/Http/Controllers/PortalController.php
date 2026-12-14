@@ -8,11 +8,30 @@ use App\Models\PresentationSlide;
 use App\Models\QuizQuestion;
 use App\Models\TrainingEvent;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class PortalController extends Controller
 {
-    public function index(): View
+    public function index(Request $request): View
+    {
+        $viteReady = file_exists(public_path('hot')) || file_exists(public_path('build/manifest.json'));
+        if ($viteReady) {
+            return $this->reactApp($request);
+        }
+
+        return $this->classicIndex();
+    }
+
+    public function reactApp(Request $request): View
+    {
+        $settings = AppSetting::global();
+        $bootPayload = AppApiController::bootPayload($request);
+
+        return view('react', compact('settings', 'bootPayload'));
+    }
+
+    public function classicIndex(): View
     {
         $settings = AppSetting::global();
         $activeEvents = TrainingEvent::where('status', 'active')->orderByDesc('id')->get();

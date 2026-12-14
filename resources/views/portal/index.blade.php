@@ -1,118 +1,181 @@
 @extends('layouts.app')
 
-@section('title', ($settings->app_name ?? 'NusantaraEdu Live') . ' - Portal Utama')
+@section('title', ($settings->app_name ?? 'NusantaraEdu Live') . ' — Platform Pelatihan Interaktif & Gamifikasi')
 
 @section('content')
-<div class="min-h-screen flex flex-col bg-gradient-to-br from-indigo-950 via-violet-950 to-slate-950 text-white">
-    <header class="border-b border-white/10 bg-white/5 backdrop-blur-md">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-            <div class="flex items-center gap-3">
-                @if(!empty($settings->logo_url))
-                    <img src="{{ $settings->logo_url }}" alt="Logo" class="w-10 h-10 rounded-xl object-cover border border-white/20">
+<div class="min-h-screen bg-slate-50 flex flex-col">
+    {{-- Header Navigation --}}
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
+            <a href="{{ route('portal') }}" class="flex items-center gap-2.5 min-w-0">
+                @if($settings->logo_url)
+                    <img src="{{ $settings->logo_url }}" alt="{{ $settings->app_name }}" class="w-8 h-8 rounded-lg object-cover shrink-0">
                 @else
-                    <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500 to-amber-400 flex items-center justify-center font-display font-bold text-lg shadow-lg">
+                    <div class="w-7 h-7 rounded-lg flex items-center justify-center text-white font-display font-bold text-sm shrink-0" style="background-color: {{ $settings->primary_color ?: '#6D28D9' }}">
                         NE
                     </div>
                 @endif
-                <div>
-                    <div class="font-display font-bold text-lg leading-tight">{{ $settings->app_name }}</div>
-                    <div class="text-xs text-indigo-200 hidden sm:block">{{ $settings->tagline }}</div>
-                </div>
-            </div>
+                <span class="font-display font-bold text-base sm:text-lg text-slate-900 truncate whitespace-nowrap">
+                    {{ $settings->app_name }}
+                </span>
+            </a>
 
-            <div class="flex items-center gap-3">
-                <a href="{{ route('participant.join') }}" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-semibold transition">
-                    Gabung Peserta
-                </a>
-                <a href="{{ route('admin.login') }}" class="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-extrabold transition shadow-lg">
-                    Masuk Pemateri / Admin
-                </a>
-            </div>
+            <nav class="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+                <a href="#fitur" class="hover:text-violet-700 whitespace-nowrap transition-colors">Fitur Utama</a>
+                <a href="#pemandu" class="hover:text-violet-700 whitespace-nowrap transition-colors">Pemandu Virtual</a>
+                <a href="{{ route('participant.join', ['code' => 'DEMO26']) }}" class="hover:text-violet-700 whitespace-nowrap transition-colors">Simulasi Peserta</a>
+                <a href="{{ route('admin.login') }}" class="hover:text-violet-700 whitespace-nowrap transition-colors">Panel Pemateri</a>
+            </nav>
+
+            <a href="{{ auth()->check() ? route('admin.dashboard') : route('admin.login') }}"
+               class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-violet-700 text-white text-sm font-semibold hover:bg-violet-800 whitespace-nowrap shrink-0 transition-colors">
+                {{ auth()->check() ? 'Dashboard Admin' : 'Masuk Admin' }}
+            </a>
         </div>
     </header>
 
-    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-16">
-        <div class="grid lg:grid-cols-12 gap-10 items-center">
-            <div class="lg:col-span-7 space-y-6">
-                <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-xs font-bold tracking-wide">
-                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                    SERVER LOKAL LARAVEL · SIAP DIGUNAKAN DI KELAS
-                </div>
+    {{-- Main Content --}}
+    <main class="flex-1">
+        <div class="max-w-7xl mx-auto px-6 py-8 sm:py-12 space-y-12">
+            {{-- Hero Split --}}
+            <section class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+                <div class="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-7 sm:p-10 flex flex-col justify-between">
+                    <div>
+                        <p class="text-xs font-semibold text-violet-700 tracking-wide">
+                            Pelatihan Guru Nasional &middot; Sinkronisasi Real-Time
+                        </p>
+                        <h1 class="mt-2 font-display text-3xl sm:text-4xl lg:text-[42px] font-extrabold text-slate-900 leading-[1.15] tracking-tight">
+                            Platform Pelatihan Interaktif &amp; Gamifikasi Kelas
+                        </h1>
+                        <p class="mt-4 text-sm sm:text-base text-slate-600 leading-relaxed">
+                            {{ $settings->tagline }}. Presentasi sinkron, kuis cepat berhadiah bonus kecepatan, tantangan coding game berbasis blok, pemandu virtual 2D bersuara Bahasa Indonesia, dan leaderboard real-time.
+                        </p>
 
-                <h1 class="font-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-tight">
-                    Pelatihan Guru <span class="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-emerald-300 to-cyan-300">Interaktif &amp; Gamifikasi</span> Real-Time
-                </h1>
-
-                <p class="text-indigo-100/90 text-base sm:text-lg max-w-2xl leading-relaxed">
-                    Kelola presentasi sinkron, kuis cepat berhadiah bonus kecepatan, tantangan Coding Game blok visual, pemandu virtual {{ $settings->host_a_name }} &amp; {{ $settings->host_b_name }}, serta papan peringkat langsung — berjalan 100% di server lokal Anda.
-                </p>
-
-                <div class="bg-white/10 backdrop-blur-xl border border-white/15 rounded-2xl p-5 max-w-xl shadow-2xl">
-                    <form action="{{ route('participant.lookup') }}" method="POST" class="space-y-3">
-                        @csrf
-                        <label for="access_code" class="block text-xs font-bold uppercase tracking-wider text-indigo-200">
-                            Gabung sebagai Peserta Pelatihan
-                        </label>
-                        <div class="flex flex-col sm:flex-row gap-3">
+                        <form method="POST" action="{{ route('participant.lookup') }}" class="mt-7 flex flex-col sm:flex-row gap-3">
+                            @csrf
                             <input
-                                id="access_code"
-                                name="access_code"
                                 type="text"
-                                required
-                                placeholder="Masukkan Kode Kegiatan (misal: DEMO26)"
+                                name="access_code"
                                 value="{{ old('access_code') }}"
-                                class="flex-1 px-4 py-3.5 rounded-xl bg-slate-950/60 border border-white/20 text-white placeholder-slate-400 font-mono font-bold uppercase tracking-widest focus:outline-none focus:ring-2 focus:ring-amber-400"
+                                placeholder="Contoh: GTK2026"
+                                autocomplete="off"
+                                required
+                                class="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-3 text-base font-mono-nums font-bold uppercase tracking-wider text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-600 focus:border-violet-600"
                             >
-                            <button type="submit" class="px-6 py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold shadow-lg transition cursor-pointer">
-                                Gabung Sesi →
+                            <button
+                                type="submit"
+                                class="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-violet-700 text-white text-sm sm:text-base font-semibold hover:bg-violet-800 whitespace-nowrap shrink-0 transition-colors"
+                            >
+                                Masuk Kegiatan
+                                <i data-lucide="arrow-right" class="w-4 h-4"></i>
                             </button>
-                        </div>
+                        </form>
+
                         @error('access_code')
-                            <p class="text-sm text-rose-300 font-semibold">{{ $message }}</p>
+                            <p class="mt-2.5 text-xs font-medium text-rose-600">{{ $message }}</p>
                         @enderror
-                    </form>
+                    </div>
 
-                    @if($demoEvent)
-                        <div class="mt-4 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
-                            <span class="text-xs text-indigo-200">Ingin mencoba simulasi instan terlebih dahulu?</span>
-                            <a href="{{ route('participant.join', ['code' => $demoEvent->access_code]) }}" class="px-3.5 py-1.5 rounded-lg bg-violet-500/30 hover:bg-violet-500/50 border border-violet-300/30 text-xs font-bold text-white transition">
-                                Coba Ruang Demo ({{ $demoEvent->access_code }})
-                            </a>
-                        </div>
-                    @endif
-                </div>
-            </div>
-
-            <div class="lg:col-span-5 space-y-5">
-                <div class="rounded-3xl overflow-hidden border border-white/15 shadow-2xl bg-slate-900/80">
-                    <img src="{{ asset('images/hero_training_stage_1796018505563.jpg') }}" alt="Panggung Pelatihan NusantaraEdu" class="w-full h-64 object-cover">
-                    <div class="p-5 space-y-4">
-                        <h2 class="font-display font-bold text-xl">Kegiatan Pelatihan Aktif</h2>
-                        @forelse($activeEvents as $ev)
-                            <div class="p-3.5 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-3">
-                                <div>
-                                    <div class="font-bold text-sm text-white">{{ $ev->title }}</div>
-                                    <div class="text-xs text-indigo-200 mt-0.5">
-                                        Kode: <span class="font-mono font-bold text-amber-300">{{ $ev->access_code }}</span>
-                                        · {{ $ev->event_date }}
-                                    </div>
-                                </div>
-                                <div class="flex items-center gap-2">
-                                    <a href="{{ route('projector.stage', $ev) }}" target="_blank" class="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold">
-                                        Proyektor
-                                    </a>
-                                    <a href="{{ route('participant.join', ['code' => $ev->access_code]) }}" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold">
-                                        Masuk
-                                    </a>
-                                </div>
-                            </div>
-                        @empty
-                            <p class="text-sm text-slate-300">Belum ada kegiatan aktif. Login sebagai admin untuk membuat kegiatan baru.</p>
-                        @endforelse
+                    <div class="mt-7 pt-5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+                        <a href="{{ route('participant.join', ['code' => 'DEMO26']) }}" class="text-blue-700 font-semibold hover:underline">
+                            Coba Simulasi Pratinjau (DEMO26) tanpa kode panitia
+                        </a>
+                        <a href="{{ auth()->check() ? route('admin.dashboard') : route('admin.login') }}" class="inline-flex items-center gap-1.5 text-slate-600 font-medium hover:text-violet-700">
+                            <i data-lucide="shield-check" class="w-4 h-4 text-violet-700"></i>
+                            Dashboard Pemateri / Admin
+                        </a>
                     </div>
                 </div>
-            </div>
+
+                <div class="lg:col-span-6 rounded-2xl overflow-hidden border border-slate-200 relative min-h-[320px] bg-indigo-950">
+                    <img
+                        src="{{ asset('images/hero_training_stage_1796018505563.jpg') }}"
+                        alt="Suasana Pelatihan Guru Interaktif Nasional"
+                        class="w-full h-full object-cover absolute inset-0"
+                    >
+                    <div class="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/30 to-transparent"></div>
+                    <div class="relative z-10 h-full flex flex-col justify-end p-7 sm:p-9">
+                        <p class="text-xs font-semibold text-amber-300 tracking-wide">
+                            Skala 220&ndash;500 Peserta Aktif Bersamaan
+                        </p>
+                        <h2 class="mt-1.5 font-display text-xl sm:text-2xl font-bold text-white leading-snug">
+                            Presentasi, Kuis Cepat, Coding Game, dan Podium Juara dalam Satu Ruang
+                        </h2>
+                    </div>
+                </div>
+            </section>
+
+            {{-- 4-Column Feature Strip --}}
+            <section id="fitur" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="bg-white border border-slate-200 rounded-xl p-5">
+                    <div class="w-10 h-10 rounded-xl bg-violet-50 text-violet-700 flex items-center justify-center mb-3.5">
+                        <i data-lucide="presentation" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-display font-bold text-slate-900 text-base">Presentasi Sinkron</h3>
+                    <p class="mt-1.5 text-sm text-slate-600 leading-relaxed">
+                        Unggah materi PDF/PPTX atau buat slide langsung. Perpindahan slide pemateri tampil otomatis di layar peserta.
+                    </p>
+                </div>
+
+                <div class="bg-white border border-slate-200 rounded-xl p-5">
+                    <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3.5">
+                        <i data-lucide="zap" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-display font-bold text-slate-900 text-base">Kuis Bonus Kecepatan</h3>
+                    <p class="mt-1.5 text-sm text-slate-600 leading-relaxed">
+                        Hitung mundur serempak dengan penilaian aman di server. Jawaban benar tercepat meraih bonus poin tambahan.
+                    </p>
+                </div>
+
+                <div class="bg-white border border-slate-200 rounded-xl p-5">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-3.5">
+                        <i data-lucide="gamepad-2" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-display font-bold text-slate-900 text-base">Coding Game Blok</h3>
+                    <p class="mt-1.5 text-sm text-slate-600 leading-relaxed">
+                        5 level tantangan logika robot menggunakan blok Maju, Belok, Mundur, dan LOOP dengan penilaian efisiensi bintang.
+                    </p>
+                </div>
+
+                <div class="bg-white border border-slate-200 rounded-xl p-5">
+                    <div class="w-10 h-10 rounded-xl bg-amber-50 text-amber-500 flex items-center justify-center mb-3.5">
+                        <i data-lucide="trophy" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="font-display font-bold text-slate-900 text-base">Leaderboard &amp; Laporan</h3>
+                    <p class="mt-1.5 text-sm text-slate-600 leading-relaxed">
+                        Podium 3 besar interaktif, mode layar proyektor, dan ekspor rekap nilai lengkap ke format CSV/PDF.
+                    </p>
+                </div>
+            </section>
+
+            {{-- Virtual Host Intro Stage --}}
+            <section id="pemandu" class="space-y-3">
+                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                    Pemandu Virtual 2D dengan Suara Bahasa Indonesia (Text-to-Speech)
+                </p>
+                <x-virtual-hosts
+                    id="portal-hosts"
+                    :host-a-name="$settings->host_a_name"
+                    :host-b-name="$settings->host_b_name"
+                    speaker="both"
+                    expression="happy"
+                    dialog-text="Halo, Bapak dan Ibu Guru! Selamat datang di {{ $settings->app_name }}. Masukkan kode kegiatan dari panitia untuk bergabung."
+                    secondary-dialog-text="Atau klik Simulasi Pratinjau (DEMO26) untuk mencoba presentasi, kuis cepat, dan tantangan coding game secara langsung!"
+                    :tts-rate="$settings->default_tts_rate ?? 1.0"
+                />
+            </section>
         </div>
     </main>
+
+    {{-- Footer --}}
+    <footer class="bg-white border-t border-slate-200 py-5 px-6">
+        <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+            <p>&copy; 2026 {{ $settings->app_name }} &middot; Platform Pelatihan Interaktif &amp; Gamifikasi Pendidikan</p>
+            <div class="flex items-center gap-4">
+                <a href="{{ route('participant.join') }}" class="hover:text-violet-700 font-medium">Portal Peserta</a>
+                <a href="{{ auth()->check() ? route('admin.dashboard') : route('admin.login') }}" class="hover:text-violet-700 font-medium">Dashboard Admin</a>
+            </div>
+        </div>
+    </footer>
 </div>
 @endsection

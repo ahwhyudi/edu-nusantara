@@ -97,14 +97,14 @@ class ReportAndSettingsController extends Controller
             'default_music_volume' => ['required', 'numeric', 'min:0', 'max:1'],
             'default_sfx_volume' => ['required', 'numeric', 'min:0', 'max:1'],
             'default_tts_rate' => ['required', 'numeric', 'min:0.6', 'max:1.5'],
-            'logo_file' => ['nullable', 'image', 'max:2048'],
+            'logo_file' => ['nullable', 'image:allow_svg', 'max:2048'],
         ]);
 
         $settings = AppSetting::global();
         $logoUrl = $settings->logo_url;
         if ($request->hasFile('logo_file')) {
             $path = $request->file('logo_file')->store('branding', 'public');
-            $logoUrl = Storage::disk('public')->url($path);
+            $logoUrl = \App\Services\PresentationProcessorService::publicStorageUrl($path);
         }
 
         $settings->update([
