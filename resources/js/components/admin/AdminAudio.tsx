@@ -5,6 +5,7 @@ import { canManageEventResources } from '../../shared/adminAuth';
 import { DEFAULT_AUDIO_SLOTS, saveAudioAsset } from '../../lib/firestoreService';
 import { audioEngine } from '../../lib/audioEngine';
 import { uploadAudioFileToStorage } from '../../lib/storageService';
+import { useFeedback } from '../ui/FeedbackProvider';
 
 interface AdminAudioProps {
   event: TrainingEvent | null;
@@ -32,8 +33,8 @@ export function AdminAudio({
   const [playingSlot, setPlayingSlot] = useState<AudioSlot | null>(null);
   const [savingSlot, setSavingSlot] = useState<AudioSlot | null>(null);
   const [uploadingSlot, setUploadingSlot] = useState<AudioSlot | null>(null);
+  const { notifySuccess, notifyError, notifyWarning } = useFeedback();
   const [uploadPercent, setUploadPercent] = useState(0);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   if (!event) {
     return (
@@ -78,13 +79,12 @@ export function AdminAudio({
   };
 
   const handleUploadAudioFile = async (slot: AudioSlot, title: string, file: File) => {
-    setFeedback(null);
     if (!file.type.startsWith('audio/') && !/\.(mp3|wav|ogg|m4a)$/i.test(file.name)) {
-      setFeedback({ type: 'err', text: 'Format audio harus MP3, WAV, OGG, atau M4A.' });
+      notifyWarning('Format Audio Tidak Sesuai', 'Format audio harus MP3, WAV, OGG, atau M4A.');
       return;
     }
     if (file.size > 25 * 1024 * 1024) {
-      setFeedback({ type: 'err', text: 'Ukuran berkas audio maksimal 25 MB.' });
+      notifyWarning('Ukuran Berkas Terlalu Besar', 'Ukuran berkas audio maksimal 25 MB.');
       return;
     }
 
@@ -112,15 +112,15 @@ export function AdminAudio({
         enabled: nextState.enabled,
       });
 
-      setFeedback({
-        type: 'ok',
-        text: `Berkas audio "${file.name}" berhasil diunggah ke Storage Laravel dan disimpan untuk slot ${slot}.`,
-      });
+      notifySuccess(
+        'Audio Berhasil Diunggah',
+        `Berkas "${file.name}" disimpan untuk slot ${slot}.`
+      );
     } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal mengunggah berkas audio.',
-      });
+      notifyError(
+        'Gagal Mengunggah Audio',
+        err instanceof Error ? err.message : 'Gagal mengunggah berkas audio.'
+      );
     } finally {
       setUploadingSlot(null);
       setUploadPercent(0);
@@ -130,7 +130,6 @@ export function AdminAudio({
   const handleSave = async (slot: AudioSlot, title: string) => {
     const st = getSlotState(slot);
     setSavingSlot(slot);
-    setFeedback(null);
     try {
       await saveAudioAsset({
         eventId: event.id,
@@ -142,12 +141,12 @@ export function AdminAudio({
         volume: st.volume,
         enabled: st.enabled,
       });
-      setFeedback({ type: 'ok', text: `Pengaturan audio "${title}" tersimpan ke database.` });
+      notifySuccess('Pengaturan Audio Disimpan', `Konfigurasi audio "${title}" berhasil disimpan.`);
     } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan audio.',
-      });
+      notifyError(
+        'Gagal Menyimpan Audio',
+        err instanceof Error ? err.message : 'Gagal menyimpan pengaturan audio.'
+      );
     } finally {
       setSavingSlot(null);
     }
@@ -176,28 +175,6 @@ export function AdminAudio({
           </button>
         )}
       </div>
-
-      {feedback && (
-        <div
-          className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
-            feedback.type === 'ok'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
-          }`}
-        >
-          <span className="inline-flex items-center gap-2">
-            {feedback.type === 'ok' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
-            {feedback.text}
-          </span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="font-semibold hover:underline shrink-0"
-          >
-            Tutup
-          </button>
-        </div>
-      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {DEFAULT_AUDIO_SLOTS.map((item) => {

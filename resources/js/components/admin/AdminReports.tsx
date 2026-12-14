@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { FileSpreadsheet, FileText, Download } from 'lucide-react';
 import type { LeaderboardEntry, Participant, TrainingEvent } from '../../shared/types';
 import {
@@ -7,6 +7,7 @@ import {
   exportReportToPdf,
   type ReportRow,
 } from '../../lib/exportUtils';
+import { useFeedback } from '../ui/FeedbackProvider';
 
 interface AdminReportsProps {
   event: TrainingEvent | null;
@@ -15,6 +16,30 @@ interface AdminReportsProps {
 }
 
 export function AdminReports({ event, participants, leaderboard }: AdminReportsProps) {
+  const { notifySuccess, notifyError } = useFeedback();
+  const rows: ReportRow[] = useMemo(() => {
+    if (!event) return [];
+    const lbMap = new Map(leaderboard.map((l) => [l.participantId, l]));
+    return participants
+      .map((p) => {
+        const lb = lbMap.get(p.id);
+        return {
+          peringkat: 0,
+          kodePeserta: p.participantCode,
+          namaLengkap: p.fullName,
+          instansi: p.institution,
+          kabupatenKota: p.city || '-',
+          provinsi: p.province || '-',
+          poinKuis: lb?.quizPoints ?? 0,
+          bonusKecepatan: lb?.speedBonusTotal ?? 0,
+          poinGame: lb?.gamePoints ?? 0,
+          totalPoin: lb?.totalPoints ?? 0,
+        };
+      })
+      .sort((a, b) => b.totalPoin - a.totalPoin || b.bonusKecepatan - a.bonusKecepatan)
+      .map((r, idx) => ({ ...r, peringkat: idx + 1 }));
+  }, [event, participants, leaderboard]);
+
   if (!event) {
     return (
       <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-600">
@@ -22,27 +47,6 @@ export function AdminReports({ event, participants, leaderboard }: AdminReportsP
       </div>
     );
   }
-
-  const lbMap = new Map(leaderboard.map((l) => [l.participantId, l]));
-
-  const rows: ReportRow[] = participants
-    .map((p) => {
-      const lb = lbMap.get(p.id);
-      return {
-        peringkat: 0,
-        kodePeserta: p.participantCode,
-        namaLengkap: p.fullName,
-        instansi: p.institution,
-        kabupatenKota: p.city || '-',
-        provinsi: p.province || '-',
-        poinKuis: lb?.quizPoints ?? 0,
-        bonusKecepatan: lb?.speedBonusTotal ?? 0,
-        poinGame: lb?.gamePoints ?? 0,
-        totalPoin: lb?.totalPoints ?? 0,
-      };
-    })
-    .sort((a, b) => b.totalPoin - a.totalPoin || b.bonusKecepatan - a.bonusKecepatan)
-    .map((r, idx) => ({ ...r, peringkat: idx + 1 }));
 
   return (
     <div className="space-y-6">
@@ -58,7 +62,14 @@ export function AdminReports({ event, participants, leaderboard }: AdminReportsP
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => exportReportToExcel(event.title, rows)}
+            onClick={async () => {
+              try {
+                await exportReportToExcel(event.title, rows);
+                notifySuccess('Laporan Excel Diunduh', `File .xlsx untuk "${event.title}" berhasil dibuat.`);
+              } catch (err) {
+                notifyError('Gagal Ekspor Excel', err instanceof Error ? err.message : 'Coba lagi.');
+              }
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
           >
             <FileSpreadsheet className="w-4 h-4" />
@@ -66,7 +77,14 @@ export function AdminReports({ event, participants, leaderboard }: AdminReportsP
           </button>
           <button
             type="button"
-            onClick={() => exportReportToCsv(event.title, rows)}
+            onClick={() => {
+              try {
+                exportReportToCsv(event.title, rows);
+                notifySuccess('Laporan CSV Diunduh', `File .csv untuk "${event.title}" berhasil dibuat.`);
+              } catch (err) {
+                notifyError('Gagal Ekspor CSV', err instanceof Error ? err.message : 'Coba lagi.');
+              }
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
           >
             <Download className="w-4 h-4" />
@@ -74,7 +92,14 @@ export function AdminReports({ event, participants, leaderboard }: AdminReportsP
           </button>
           <button
             type="button"
-            onClick={() => exportReportToPdf(event.title, event.eventDate, rows)}
+            onClick={async () => {
+              try {
+                await exportReportToPdf(event.title, event.eventDate, rows);
+                notifySuccess('Laporan PDF Diunduh', `File .pdf untuk "${event.title}" berhasil dibuat.`);
+              } catch (err) {
+                notifyError('Gagal Ekspor PDF', err instanceof Error ? err.message : 'Coba lagi.');
+              }
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800"
           >
             <FileText className="w-4 h-4" />

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   BarChart3,
@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { loginAdminWithLaravel, logoutLaravel, type User } from '../lib/firebase';
+import { useFeedback } from './ui/FeedbackProvider';
 import type {
   AdminRole,
   AppSettings,
@@ -58,18 +59,43 @@ import {
   subscribeSession,
   subscribeSlides,
 } from '../lib/firestoreService';
-import { AdminOverview } from './admin/AdminOverview';
-import { AdminEvents } from './admin/AdminEvents';
-import { AdminParticipants } from './admin/AdminParticipants';
-import { AdminPresentations } from './admin/AdminPresentations';
-import { AdminQuizzes } from './admin/AdminQuizzes';
-import { AdminCodingGame } from './admin/AdminCodingGame';
-import { AdminVirtualHosts } from './admin/AdminVirtualHosts';
-import { AdminAudio } from './admin/AdminAudio';
-import { AdminLiveControl } from './admin/AdminLiveControl';
-import { AdminReports } from './admin/AdminReports';
-import { AdminSettings } from './admin/AdminSettings';
-import { LeaderboardView } from './LeaderboardView';
+
+const AdminOverview = lazy(() =>
+  import('./admin/AdminOverview').then((m) => ({ default: m.AdminOverview }))
+);
+const AdminEvents = lazy(() =>
+  import('./admin/AdminEvents').then((m) => ({ default: m.AdminEvents }))
+);
+const AdminParticipants = lazy(() =>
+  import('./admin/AdminParticipants').then((m) => ({ default: m.AdminParticipants }))
+);
+const AdminPresentations = lazy(() =>
+  import('./admin/AdminPresentations').then((m) => ({ default: m.AdminPresentations }))
+);
+const AdminQuizzes = lazy(() =>
+  import('./admin/AdminQuizzes').then((m) => ({ default: m.AdminQuizzes }))
+);
+const AdminCodingGame = lazy(() =>
+  import('./admin/AdminCodingGame').then((m) => ({ default: m.AdminCodingGame }))
+);
+const AdminVirtualHosts = lazy(() =>
+  import('./admin/AdminVirtualHosts').then((m) => ({ default: m.AdminVirtualHosts }))
+);
+const AdminAudio = lazy(() =>
+  import('./admin/AdminAudio').then((m) => ({ default: m.AdminAudio }))
+);
+const AdminLiveControl = lazy(() =>
+  import('./admin/AdminLiveControl').then((m) => ({ default: m.AdminLiveControl }))
+);
+const AdminReports = lazy(() =>
+  import('./admin/AdminReports').then((m) => ({ default: m.AdminReports }))
+);
+const AdminSettings = lazy(() =>
+  import('./admin/AdminSettings').then((m) => ({ default: m.AdminSettings }))
+);
+const LeaderboardView = lazy(() =>
+  import('./LeaderboardView').then((m) => ({ default: m.LeaderboardView }))
+);
 
 interface AdminDashboardProps {
   user: User | null;
@@ -109,6 +135,41 @@ const MENU_GROUPS = [
 ] as const;
 
 const SIDEBAR_COLLAPSE_STORAGE_KEY = 'nel_admin_sidebar_collapsed';
+const ADMIN_TAB_STORAGE_KEY = 'nel_admin_active_tab';
+const ADMIN_EVENT_STORAGE_KEY = 'nel_admin_selected_event';
+const ADMIN_PRES_MODE_STORAGE_KEY = 'nel_admin_pres_mode';
+
+const VALID_ADMIN_TABS = new Set<string>(
+  MENU_GROUPS.flatMap((group) => group.items.map((item) => item.id))
+);
+
+function getInitialAdminTab(): string {
+  try {
+    const saved = window.sessionStorage.getItem(ADMIN_TAB_STORAGE_KEY);
+    if (saved && VALID_ADMIN_TABS.has(saved)) return saved;
+  } catch {
+    // Ignore storage restrictions
+  }
+  return 'overview';
+}
+
+function getInitialPresViewMode(): 'editor' | 'presenter' {
+  try {
+    const saved = window.sessionStorage.getItem(ADMIN_PRES_MODE_STORAGE_KEY);
+    if (saved === 'presenter') return 'presenter';
+  } catch {
+    // Ignore storage restrictions
+  }
+  return 'editor';
+}
+
+function getInitialSelectedEventId(): string | null {
+  try {
+    return window.sessionStorage.getItem(ADMIN_EVENT_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
 
 function getInitials(name?: string | null, email?: string | null): string {
   const source = (name || email || 'Admin').trim();
@@ -125,8 +186,11 @@ export function AdminDashboard({
   appSettings,
   onBackToPortal,
 }: AdminDashboardProps) {
-  const [activeTab, setActiveTab] = useState<string>('overview');
-  const [presentationViewMode, setPresentationViewMode] = useState<'editor' | 'presenter'>('editor');
+  const { notifySuccess, notifyError, notifyInfo, confirm } = useFeedback();
+  const [activeTab, setActiveTab] = useState<string>(getInitialAdminTab);
+  const [presentationViewMode, setPresentationViewMode] = useState<'editor' | 'presenter'>(
+    getInitialPresViewMode
+  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -139,11 +203,17 @@ export function AdminDashboard({
   const [loginPassword, setLoginPassword] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
   const [authError, setAuthError] = useState('');
-  const [adminCheckState, setAdminCheckState] = useState<'idle' | 'checking' | 'authorized' | 'denied'>('idle');
-  const [adminRole, setAdminRole] = useState<AdminRole | null>(null);
+  const [adminCheckState, setAdminCheckState] = useState<'idle' | 'checking' | 'authorized' | 'denied'>(() =>
+    user && !user.isAnonymous && user.role ? 'authorized' : 'idle'
+  );
+  const [adminRole, setAdminRole] = useState<AdminRole | null>(() =>
+    user && !user.isAnonymous ? user.role : null
+  );
 
   const [events, setEvents] = useState<TrainingEvent[]>([]);
-  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const [eventsLoaded, setEventsLoaded] = useState(false);
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(getInitialSelectedEventId);
+  const [loadedBundleEventId, setLoadedBundleEventId] = useState<string | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [session, setSession] = useState<LiveSession | null>(null);
   const [slides, setSlides] = useState<PresentationSlide[]>([]);
@@ -158,10 +228,43 @@ export function AdminDashboard({
   const [audioAssets, setAudioAssets] = useState<AudioAsset[]>([]);
 
   useEffect(() => {
+    try {
+      window.sessionStorage.setItem(ADMIN_TAB_STORAGE_KEY, activeTab);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(ADMIN_PRES_MODE_STORAGE_KEY, presentationViewMode);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, [presentationViewMode]);
+
+  useEffect(() => {
+    try {
+      if (selectedEventId) {
+        window.sessionStorage.setItem(ADMIN_EVENT_STORAGE_KEY, selectedEventId);
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, [selectedEventId]);
+
+  useEffect(() => {
     if (!authReady) return;
     if (!user || user.isAnonymous) {
       setAdminCheckState('idle');
       setAdminRole(null);
+      setEventsLoaded(false);
+      setLoadedBundleEventId(null);
+      return;
+    }
+    if (user.role) {
+      setAdminRole(user.role);
+      setAdminCheckState('authorized');
       return;
     }
     let cancelled = false;
@@ -186,7 +289,7 @@ export function AdminDashboard({
     return () => {
       cancelled = true;
     };
-  }, [authReady, user]);
+  }, [authReady, user?.uid, user?.isAnonymous, user?.role]);
 
   useEffect(() => {
     if (!authReady || !user || user.isAnonymous || adminCheckState !== 'authorized') return;
@@ -197,31 +300,36 @@ export function AdminDashboard({
       setSelectedEventId((cur) =>
         cur && visible.some((e) => e.id === cur) ? cur : visible[0]?.id ?? null
       );
+      setEventsLoaded(true);
       if (adminRole === 'super_admin' || adminRole === 'admin') {
         ensureEventCodeIndexes(visible).catch(() => {});
       }
     });
     return unsub;
-  }, [authReady, user, adminCheckState, adminRole]);
+  }, [authReady, user?.uid, user?.isAnonymous, adminCheckState, adminRole]);
 
   useEffect(() => {
     if (!authReady || !user || adminCheckState !== 'authorized' || !selectedEventId) return;
+    const activeEventId = selectedEventId;
     const unsubs = [
-      subscribeParticipants(selectedEventId, setParticipants),
-      subscribeSession(selectedEventId, setSession),
-      subscribeSlides(selectedEventId, setSlides),
-      subscribePresentationDecks(selectedEventId, setDecks),
-      subscribeQuizzes(selectedEventId, setQuizzes),
-      subscribeQuestions(selectedEventId, setQuestions),
-      subscribeAdminQuestionKeys(selectedEventId, setQuestionKeys),
-      subscribeQuestionAnswers(selectedEventId, setQuizAnswers),
-      subscribeCodingGameConfig(selectedEventId, setGameConfig),
-      subscribeLeaderboard(selectedEventId, setLeaderboard, 250),
-      subscribeCharacterDialogs(selectedEventId, setDialogs),
-      subscribeAudioAssets(selectedEventId, setAudioAssets),
+      subscribeParticipants(activeEventId, setParticipants),
+      subscribeSession(activeEventId, (sess) => {
+        setSession(sess);
+        setLoadedBundleEventId(activeEventId);
+      }),
+      subscribeSlides(activeEventId, setSlides),
+      subscribePresentationDecks(activeEventId, setDecks),
+      subscribeQuizzes(activeEventId, setQuizzes),
+      subscribeQuestions(activeEventId, setQuestions),
+      subscribeAdminQuestionKeys(activeEventId, setQuestionKeys),
+      subscribeQuestionAnswers(activeEventId, setQuizAnswers),
+      subscribeCodingGameConfig(activeEventId, setGameConfig),
+      subscribeLeaderboard(activeEventId, setLeaderboard, 250),
+      subscribeCharacterDialogs(activeEventId, setDialogs),
+      subscribeAudioAssets(activeEventId, setAudioAssets),
     ];
     return () => unsubs.forEach((u) => u());
-  }, [authReady, user, adminCheckState, selectedEventId]);
+  }, [authReady, user?.uid, adminCheckState, selectedEventId]);
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -256,17 +364,35 @@ export function AdminDashboard({
     setAuthError('');
     setLoggingIn(true);
     try {
-      await loginAdminWithLaravel(loginEmail.trim(), loginPassword);
+      const signedUser = await loginAdminWithLaravel(loginEmail.trim(), loginPassword);
       setLoginPassword('');
+      notifySuccess(
+        'Login Berhasil',
+        `Selamat datang kembali, ${signedUser.displayName || signedUser.email || 'Administrator'}.`
+      );
     } catch (err) {
-      setAuthError(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Gagal masuk dengan akun administrator.'
-      );
+          : 'Gagal masuk dengan akun administrator.';
+      setAuthError(msg);
+      notifyError('Gagal Masuk', msg);
     } finally {
       setLoggingIn(false);
     }
+  };
+
+  const handleLogoutClick = async () => {
+    const ok = await confirm({
+      tone: 'warning',
+      title: 'Keluar dari Sesi Admin?',
+      message: 'Anda perlu masuk kembali untuk mengakses panel admin dan kendali live.',
+      confirmLabel: 'Ya, Keluar',
+      cancelLabel: 'Tetap Masuk',
+    });
+    if (!ok) return;
+    await logoutLaravel();
+    notifyInfo('Sesi Berakhir', 'Anda telah keluar dari dashboard administrator.');
   };
 
   if (!authReady) {
@@ -299,7 +425,7 @@ export function AdminDashboard({
             </div>
             <h1 className="text-2xl font-bold text-slate-900 text-center">Masuk Dashboard Admin</h1>
             <p className="text-sm text-slate-600 mt-2 text-center">
-              Masuk dengan akun administrator atau pemateri Laravel untuk mengelola kegiatan, peserta, kuis, dan kendali live.
+              Masuk dengan akun administrator atau pemateri untuk mengelola kegiatan, peserta, kuis, dan kendali live.
             </p>
 
             {authError && (
@@ -416,6 +542,9 @@ export function AdminDashboard({
 
   const selectedEvent = events.find((e) => e.id === selectedEventId) ?? null;
   const userInitials = getInitials(user.displayName, user.email);
+  const isEventDataLoading =
+    !eventsLoaded || (selectedEvent !== null && loadedBundleEventId !== selectedEvent.id);
+  const needsEventData = activeTab !== 'events' && activeTab !== 'settings';
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
@@ -585,7 +714,7 @@ export function AdminDashboard({
             </button>
             <button
               type="button"
-              onClick={() => void logoutLaravel()}
+              onClick={() => void handleLogoutClick()}
               aria-label="Keluar akun admin"
               title={sidebarCollapsed ? 'Keluar akun admin' : undefined}
               className="h-9 px-2.5 rounded-lg border border-rose-200 bg-white text-xs font-semibold text-rose-700 hover:bg-rose-50 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
@@ -646,124 +775,141 @@ export function AdminDashboard({
         </header>
 
         <main className="p-5 sm:p-8 max-w-7xl w-full mx-auto flex-1">
-          {activeTab === 'overview' && (
-            <AdminOverview
-              ownerUid={user.uid}
-              adminRole={adminRole}
-              events={events}
-              selectedEvent={selectedEvent}
-              participants={participants}
-              leaderboard={leaderboard}
-              onSelectEvent={setSelectedEventId}
-              onNavigateTab={setActiveTab}
-            />
-          )}
-          {activeTab === 'live' && (
-            <AdminLiveControl
-              event={selectedEvent}
-              adminRole={adminRole}
-              currentUserUid={user.uid}
-              session={session}
-              participants={participants}
-              slides={slides}
-              questions={questions}
-              questionKeys={questionKeys}
-              quizAnswers={quizAnswers}
-              leaderboard={leaderboard}
-              onOpenPresenterMode={() => {
-                setPresentationViewMode('presenter');
-                setActiveTab('presentations');
-              }}
-            />
-          )}
-          {activeTab === 'events' && (
-            <AdminEvents
-              ownerUid={user.uid}
-              adminRole={adminRole}
-              events={events}
-              selectedEventId={selectedEventId}
-              onSelectEvent={setSelectedEventId}
-            />
-          )}
-          {activeTab === 'participants' && (
-            <AdminParticipants
-              event={selectedEvent}
-              participants={participants}
-              adminRole={adminRole}
-              currentUserUid={user.uid}
-            />
-          )}
-          {activeTab === 'presentations' && (
-            <AdminPresentations
-              event={selectedEvent}
-              slides={slides}
-              decks={decks}
-              session={session}
-              participants={participants}
-              appSettings={appSettings}
-              ownerUid={user.uid}
-              adminRole={adminRole}
-              defaultViewMode={presentationViewMode}
-            />
-          )}
-          {activeTab === 'quizzes' && (
-            <AdminQuizzes
-              event={selectedEvent}
-              quizzes={quizzes}
-              questions={questions}
-              questionKeys={questionKeys}
-              adminRole={adminRole}
-              currentUserUid={user.uid}
-            />
-          )}
-          {activeTab === 'game' && (
-            <AdminCodingGame
-              event={selectedEvent}
-              gameConfig={gameConfig}
-              adminRole={adminRole}
-              currentUserUid={user.uid}
-            />
-          )}
-          {activeTab === 'hosts' && (
-            <AdminVirtualHosts
-              event={selectedEvent}
-              appSettings={appSettings}
-              dialogs={dialogs}
-              adminRole={adminRole}
-              currentUserUid={user.uid}
-            />
-          )}
-          {activeTab === 'audio' && (
-            <AdminAudio
-              event={selectedEvent}
-              audioAssets={audioAssets}
-              adminRole={adminRole}
-              currentUserUid={user.uid}
-            />
-          )}
-          {activeTab === 'leaderboard' && (
-            <LeaderboardView
-              entries={leaderboard}
-              mode={session?.leaderboardMode ?? 'interim'}
-              hideScoresTemporarily={session?.hideScoresTemporarily}
-            />
-          )}
-          {activeTab === 'reports' && (
-            <AdminReports
-              event={selectedEvent}
-              participants={participants}
-              leaderboard={leaderboard}
-            />
-          )}
-          {activeTab === 'settings' && (
-            <AdminSettings
-              settings={appSettings}
-              adminRole={adminRole}
-              currentUserUid={user.uid}
-            />
+          {needsEventData && isEventDataLoading ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-600">
+              Memuat data kegiatan &amp; kendali live...
+            </div>
+          ) : (
+            <Suspense
+              fallback={
+                <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-600">
+                  Memuat tampilan panel...
+                </div>
+              }
+            >
+              {activeTab === 'overview' && (
+                <AdminOverview
+                  ownerUid={user.uid}
+                  adminRole={adminRole}
+                  events={events}
+                  selectedEvent={selectedEvent}
+                  participants={participants}
+                  leaderboard={leaderboard}
+                  onSelectEvent={setSelectedEventId}
+                  onNavigateTab={setActiveTab}
+                />
+              )}
+              {activeTab === 'live' && (
+                <AdminLiveControl
+                  key={selectedEvent?.id ?? 'no-event'}
+                  event={selectedEvent}
+                  adminRole={adminRole}
+                  currentUserUid={user.uid}
+                  session={session}
+                  participants={participants}
+                  slides={slides}
+                  questions={questions}
+                  questionKeys={questionKeys}
+                  quizAnswers={quizAnswers}
+                  leaderboard={leaderboard}
+                  onOpenPresenterMode={() => {
+                    setPresentationViewMode('presenter');
+                    setActiveTab('presentations');
+                  }}
+                />
+              )}
+              {activeTab === 'events' && (
+                <AdminEvents
+                  ownerUid={user.uid}
+                  adminRole={adminRole}
+                  events={events}
+                  selectedEventId={selectedEventId}
+                  onSelectEvent={setSelectedEventId}
+                />
+              )}
+              {activeTab === 'participants' && (
+                <AdminParticipants
+                  event={selectedEvent}
+                  participants={participants}
+                  adminRole={adminRole}
+                  currentUserUid={user.uid}
+                />
+              )}
+              {activeTab === 'presentations' && (
+                <AdminPresentations
+                  event={selectedEvent}
+                  slides={slides}
+                  decks={decks}
+                  session={session}
+                  participants={participants}
+                  appSettings={appSettings}
+                  ownerUid={user.uid}
+                  adminRole={adminRole}
+                  defaultViewMode={presentationViewMode}
+                  onViewModeChange={setPresentationViewMode}
+                />
+              )}
+              {activeTab === 'quizzes' && (
+                <AdminQuizzes
+                  event={selectedEvent}
+                  quizzes={quizzes}
+                  questions={questions}
+                  questionKeys={questionKeys}
+                  adminRole={adminRole}
+                  currentUserUid={user.uid}
+                />
+              )}
+              {activeTab === 'game' && (
+                <AdminCodingGame
+                  event={selectedEvent}
+                  gameConfig={gameConfig}
+                  adminRole={adminRole}
+                  currentUserUid={user.uid}
+                />
+              )}
+              {activeTab === 'hosts' && (
+                <AdminVirtualHosts
+                  event={selectedEvent}
+                  appSettings={appSettings}
+                  dialogs={dialogs}
+                  adminRole={adminRole}
+                  currentUserUid={user.uid}
+                />
+              )}
+              {activeTab === 'audio' && (
+                <AdminAudio
+                  event={selectedEvent}
+                  audioAssets={audioAssets}
+                  adminRole={adminRole}
+                  currentUserUid={user.uid}
+                />
+              )}
+              {activeTab === 'leaderboard' && (
+                <LeaderboardView
+                  entries={leaderboard}
+                  mode={session?.leaderboardMode ?? 'interim'}
+                  hideScoresTemporarily={session?.hideScoresTemporarily}
+                />
+              )}
+              {activeTab === 'reports' && (
+                <AdminReports
+                  event={selectedEvent}
+                  participants={participants}
+                  leaderboard={leaderboard}
+                />
+              )}
+              {activeTab === 'settings' && (
+                <AdminSettings
+                  settings={appSettings}
+                  adminRole={adminRole}
+                  currentUserUid={user.uid}
+                />
+              )}
+            </Suspense>
           )}
         </main>
       </div>
     </div>
   );
 }
+  

@@ -53,8 +53,14 @@ $servePublicMedia = function (string $path) {
 Route::get('/media/{path}', $servePublicMedia)->where('path', '.*')->name('media.file');
 Route::get('/storage/{path}', $servePublicMedia)->where('path', '.*');
 
+// React SPA Routes (Utama, Peserta, dan Admin)
 Route::get('/', [PortalController::class, 'index'])->name('portal');
 Route::get('/app', [PortalController::class, 'reactApp'])->name('react.app');
+Route::get('/join', [PortalController::class, 'reactApp'])->name('participant.join');
+Route::get('/admin', [PortalController::class, 'reactApp'])->name('admin.dashboard');
+Route::get('/admin/login', [PortalController::class, 'reactApp'])->name('admin.login');
+
+// Classic & Projector Routes
 Route::get('/classic', [PortalController::class, 'classicIndex'])->name('portal.classic');
 Route::get('/projector/{event}', [PortalController::class, 'projector'])->name('projector.stage');
 Route::get('/projector/{event}/state', [PortalController::class, 'projectorState'])->name('projector.state');
@@ -119,8 +125,8 @@ Route::prefix('app-api')->group(function () {
     });
 });
 
-// Participant Routes
-Route::get('/join', [ParticipantController::class, 'joinForm'])->name('participant.join');
+// Classic Participant Routes (Blade)
+Route::get('/classic/join', [ParticipantController::class, 'joinForm'])->name('classic.participant.join');
 Route::post('/join', [ParticipantController::class, 'lookupCode'])->name('participant.lookup');
 Route::get('/participant/select', [ParticipantController::class, 'selectForm'])->name('participant.select');
 Route::post('/participant/bind', [ParticipantController::class, 'bindParticipant'])->name('participant.bind');
@@ -133,14 +139,18 @@ Route::middleware('participant.bound')->group(function () {
     Route::post('/participant/game/submit', [ParticipantController::class, 'submitGameResult'])->name('participant.game.submit');
 });
 
-// Admin & Presenter Auth
-Route::get('/admin/login', [AdminAuthController::class, 'showLogin'])->name('admin.login');
+// Classic Admin & Presenter Auth
+Route::get('/classic/admin/login', [AdminAuthController::class, 'showLogin'])->name('classic.admin.login');
 Route::post('/admin/login', [AdminAuthController::class, 'login'])->name('admin.login.post');
 Route::post('/admin/logout', [AdminAuthController::class, 'logout'])->name('admin.logout');
 
-// Admin & Presenter Workspace
+// Classic Admin Dashboard (Blade dipindah ke /classic/admin)
+Route::get('/classic/admin', [DashboardController::class, 'index'])
+    ->middleware(['auth', 'staff'])
+    ->name('classic.admin.dashboard');
+
+// Admin & Presenter Workspace Endpoints
 Route::prefix('admin')->name('admin.')->middleware(['auth', 'staff'])->group(function () {
-    Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::post('/events/{event}/live-session', [DashboardController::class, 'updateLiveSession'])->name('live-session.update');
 
     // Events

@@ -41,12 +41,21 @@ declare global {
 
 let currentUser: LaravelAuthUser | null =
   typeof window !== 'undefined' ? (window.__LARAVEL_BOOT__?.user ?? null) : null;
+let authChecked: boolean =
+  typeof window !== 'undefined'
+    ? Boolean(window.__LARAVEL_BOOT__ && 'user' in window.__LARAVEL_BOOT__)
+    : false;
 let currentCsrf: string =
   typeof window !== 'undefined'
     ? (window.__LARAVEL_BOOT__?.csrfToken ||
         document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ||
         '')
     : '';
+let cachedSettings: Record<string, unknown> | null =
+  typeof window !== 'undefined' && window.__LARAVEL_BOOT__?.appSettings
+    ? window.__LARAVEL_BOOT__.appSettings
+    : null;
+let authMePromise: Promise<void> | null = null;
 
 const authListeners = new Set<(user: LaravelAuthUser | null) => void>();
 
@@ -81,24 +90,58 @@ export function getLaravelBootUser(): LaravelAuthUser | null {
   return currentUser;
 }
 
-export function subscribeLaravelAuth(cb: (user: LaravelAuthUser | null) => void): () => void {
-  authListeners.add(cb);
-  cb(currentUser);
+export function getCachedBootSettings(): Record<string, unknown> | null {
+  return cachedSettings;
+}
 
-  fetch('/app-api/auth/me', {
+function hydrateAuthOnce(): Promise<void> {
+  if (authMePromise) return authMePromise;
+  authMePromise = fetch('/app-api/auth/me', {
     credentials: 'same-origin',
     headers: { Accept: 'application/json' },
   })
     .then((r) => (r.ok ? r.json() : null))
-    .then((data: { user?: LaravelAuthUser | null; csrfToken?: string } | null) => {
-      if (!data) return;
-      if (data.csrfToken) setCsrfToken(data.csrfToken);
-      const nextUid = data.user?.uid ?? null;
-      const prevUid = currentUser?.uid ?? null;
-      currentUser = data.user ?? null;
-      if (nextUid !== prevUid) notifyAuth();
+    .then(
+      (
+        data: {
+          user?: LaravelAuthUser | null;
+          csrfToken?: string;
+          settings?: Record<string, unknown>;
+        } | null
+      ) => {
+        const wasChecked = authChecked;
+        authChecked = true;
+        if (!data) {
+          if (!wasChecked) notifyAuth();
+          return;
+        }
+        if (data.csrfToken) setCsrfToken(data.csrfToken);
+        if (data.settings) cachedSettings = data.settings;
+        const nextUid = data.user?.uid ?? null;
+        const prevUid = currentUser?.uid ?? null;
+        currentUser = data.user ?? null;
+        if (!wasChecked || nextUid !== prevUid) notifyAuth();
+      }
+    )
+    .catch(() => {
+      if (!authChecked) {
+        authChecked = true;
+        notifyAuth();
+      }
     })
-    .catch(() => {});
+    .finally(() => {
+      authMePromise = null;
+    });
+  return authMePromise;
+}
+
+export function subscribeLaravelAuth(cb: (user: LaravelAuthUser | null) => void): () => void {
+  authListeners.add(cb);
+  if (authChecked) {
+    cb(currentUser);
+  } else {
+    void hydrateAuthOnce();
+  }
 
   return () => {
     authListeners.delete(cb);
@@ -111,6 +154,7 @@ export async function loginAdminWithLaravel(email: string, password: string): Pr
     body: JSON.stringify({ email, password }),
   });
   if (res.csrfToken) setCsrfToken(res.csrfToken);
+  authChecked = true;
   currentUser = res.user;
   notifyAuth();
   return res.user;
@@ -121,6 +165,7 @@ export async function logoutLaravel(): Promise<void> {
     method: 'POST',
   }).catch(() => ({ csrfToken: undefined }));
   if (res.csrfToken) setCsrfToken(res.csrfToken);
+  authChecked = true;
   currentUser = null;
   notifyAuth();
 }

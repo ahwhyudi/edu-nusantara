@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX, RotateCcw } from 'lucide-react';
 import type { HostExpression, HostSpeaker } from '../shared/types';
 import { ttsEngine } from '../lib/ttsEngine';
@@ -254,38 +254,91 @@ export function VirtualHostsStage({
   dialogText,
   secondaryDialogText,
   ttsRate = 1.0,
-  autoSpeak = false,
+  autoSpeak = true,
   compact = false,
 }: VirtualHostsStageProps) {
   const [muted, setMuted] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [activeSpeaker, setActiveSpeaker] = useState<HostSpeaker>(speaker === 'B' ? 'B' : 'A');
   const [mouthFrame, setMouthFrame] = useState(0);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
-  const speakCurrent = (textToSpeak: string, targetSpeaker: HostSpeaker) => {
-    if (muted || !textToSpeak.trim()) return;
+  const playbackSeqRef = useRef(0);
+  const latestRef = useRef({
+    muted,
+    ttsRate,
+    speaker,
+    dialogText,
+    secondaryDialogText,
+  });
+  latestRef.current = {
+    muted,
+    ttsRate,
+    speaker,
+    dialogText,
+    secondaryDialogText,
+  };
+
+  const speakCurrent = useCallback((textToSpeak: string, targetSpeaker: HostSpeaker) => {
+    const current = latestRef.current;
+    if (current.muted || !textToSpeak.trim()) return;
+
+    const seq = ++playbackSeqRef.current;
     setActiveSpeaker(targetSpeaker);
     audioEngine.duckForSpeech(true);
+
+    const handleBlocked = () => {
+      if (playbackSeqRef.current !== seq) return;
+      setIsSpeaking(false);
+      setMouthFrame(0);
+      audioEngine.duckForSpeech(false);
+      setAutoplayBlocked(true);
+    };
+
     ttsEngine.speak(
       textToSpeak,
       targetSpeaker,
-      { enabled: !muted, rate: ttsRate, volume: 0.9 },
+      { enabled: !current.muted, rate: current.ttsRate, volume: 0.9 },
       {
-        onStart: () => setIsSpeaking(true),
-        onBoundary: () => setMouthFrame((prev) => (prev === 1 ? 2 : 1)),
+        onStart: () => {
+          if (playbackSeqRef.current !== seq) return;
+          setAutoplayBlocked(false);
+          setIsSpeaking(true);
+        },
+        onBoundary: () => {
+          if (playbackSeqRef.current !== seq) return;
+          setMouthFrame((prev) => (prev === 1 ? 2 : 1));
+        },
+        onBlocked: handleBlocked,
         onEnd: () => {
+          if (playbackSeqRef.current !== seq) return;
           setIsSpeaking(false);
           setMouthFrame(0);
-          if (secondaryDialogText && targetSpeaker === 'A' && speaker === 'both') {
+          const fresh = latestRef.current;
+          if (
+            !fresh.muted &&
+            fresh.secondaryDialogText?.trim() &&
+            targetSpeaker === 'A' &&
+            fresh.speaker === 'both'
+          ) {
             setActiveSpeaker('B');
             ttsEngine.speak(
-              secondaryDialogText,
+              fresh.secondaryDialogText,
               'B',
-              { enabled: !muted, rate: ttsRate, volume: 0.9 },
+              { enabled: !fresh.muted, rate: fresh.ttsRate, volume: 0.9 },
               {
-                onStart: () => setIsSpeaking(true),
-                onBoundary: () => setMouthFrame((prev) => (prev === 1 ? 2 : 1)),
+                onStart: () => {
+                  if (playbackSeqRef.current !== seq) return;
+                  setAutoplayBlocked(false);
+                  setIsSpeaking(true);
+                },
+                onBoundary: () => {
+                  if (playbackSeqRef.current !== seq) return;
+                  setMouthFrame((prev) => (prev === 1 ? 2 : 1));
+                },
+                onBlocked: handleBlocked,
                 onEnd: () => {
+                  if (playbackSeqRef.current !== seq) return;
                   setIsSpeaking(false);
                   setMouthFrame(0);
                   audioEngine.duckForSpeech(false);
@@ -298,26 +351,61 @@ export function VirtualHostsStage({
         },
       }
     );
-  };
+  }, []);
 
   useEffect(() => {
-    if (autoSpeak && !muted && dialogText.trim()) {
-      speakCurrent(dialogText, speaker === 'B' ? 'B' : 'A');
+    if (!autoSpeak || muted || !dialogText.trim()) {
+      playbackSeqRef.current += 1;
+      ttsEngine.stop();
+      setIsSpeaking(false);
+      setMouthFrame(0);
+      setAutoplayBlocked(false);
+      audioEngine.duckForSpeech(false);
+      return;
     }
+
+    const timer = window.setTimeout(() => {
+      speakCurrent(dialogText, speaker === 'B' ? 'B' : 'A');
+    }, 60);
+
     return () => {
+      window.clearTimeout(timer);
+      playbackSeqRef.current += 1;
       ttsEngine.stop();
       audioEngine.duckForSpeech(false);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dialogText, secondaryDialogText, autoSpeak, speaker]);
+  }, [dialogText, secondaryDialogText, autoSpeak, speaker, muted, speakCurrent]);
+
+  // If browser autoplay policy blocked speech before any user gesture,
+  // automatically unlock and speak on the very first click/tap/keypress anywhere.
+  useEffect(() => {
+    if (!autoplayBlocked || muted || !dialogText.trim()) return;
+
+    const resumeOnGesture = () => {
+      setAutoplayBlocked(false);
+      const fresh = latestRef.current;
+      if (!fresh.muted && fresh.dialogText.trim()) {
+        speakCurrent(fresh.dialogText, fresh.speaker === 'B' ? 'B' : 'A');
+      }
+    };
+
+    window.addEventListener('pointerdown', resumeOnGesture, { once: true, capture: true });
+    window.addEventListener('keydown', resumeOnGesture, { once: true, capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', resumeOnGesture, { capture: true });
+      window.removeEventListener('keydown', resumeOnGesture, { capture: true });
+    };
+  }, [autoplayBlocked, muted, dialogText, speakCurrent]);
 
   const toggleMute = () => {
     const nextMuted = !muted;
     setMuted(nextMuted);
     if (nextMuted) {
+      playbackSeqRef.current += 1;
       ttsEngine.stop();
       setIsSpeaking(false);
       setMouthFrame(0);
+      setAutoplayBlocked(false);
       audioEngine.duckForSpeech(false);
     }
   };
@@ -385,6 +473,16 @@ export function VirtualHostsStage({
           <p className="text-sm text-blue-800 mt-1.5 leading-relaxed">
             {hostBName}: “{secondaryDialogText}”
           </p>
+        )}
+        {autoplayBlocked && !muted && (
+          <button
+            type="button"
+            onClick={() => speakCurrent(dialogText, speaker === 'B' ? 'B' : 'A')}
+            className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-violet-700 hover:text-violet-900"
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            Browser menunda suara otomatis — ketuk di mana saja untuk langsung memutar suara pemandu.
+          </button>
         )}
       </div>
     </div>

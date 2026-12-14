@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Calendar,
   Radio,
@@ -11,6 +11,7 @@ import {
 import type { AdminRole, LeaderboardEntry, Participant, TrainingEvent } from '../../shared/types';
 import { canCreateEvents } from '../../shared/adminAuth';
 import { seedSampleEventToFirestore } from '../../lib/firestoreService';
+import { useFeedback } from '../ui/FeedbackProvider';
 
 interface AdminOverviewProps {
   ownerUid: string;
@@ -33,32 +34,41 @@ export function AdminOverview({
   onSelectEvent,
   onNavigateTab,
 }: AdminOverviewProps) {
+  const { notifySuccess, notifyError } = useFeedback();
   const canCreate = canCreateEvents(adminRole);
   const [seeding, setSeeding] = useState(false);
-  const [seedMessage, setSeedMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const activeEventsCount = events.filter((e) => e.status === 'active').length;
-  const totalRegistered = events.reduce((acc, e) => acc + (e.participantCount || 0), 0);
-  const onlineNow = participants.filter((p) => p.isOnline).length;
+  const { activeEventsCount, totalRegistered } = useMemo(() => {
+    let active = 0;
+    let total = 0;
+    for (const e of events) {
+      if (e.status === 'active') active += 1;
+      total += e.participantCount || 0;
+    }
+    return { activeEventsCount: active, totalRegistered: total };
+  }, [events]);
+
+  const onlineNow = useMemo(
+    () => participants.filter((p) => p.isOnline).length,
+    [participants]
+  );
 
   const handleSeedSample = async () => {
     setSeeding(true);
-    setSeedMessage(null);
     try {
       const newId = await seedSampleEventToFirestore(ownerUid);
       onSelectEvent(newId);
-      setSeedMessage({
-        type: 'ok',
-        text: 'Kegiatan contoh beserta materi, peserta, dan kuis berhasil ditambahkan ke database Laravel.',
-      });
+      notifySuccess(
+        'Kegiatan Contoh Ditambahkan',
+        'Kegiatan contoh beserta materi, peserta, dan kuis berhasil ditambahkan ke database.'
+      );
     } catch (err) {
-      setSeedMessage({
-        type: 'err',
-        text:
-          err instanceof Error
-            ? `Gagal menambahkan kegiatan contoh: ${err.message}`
-            : 'Gagal menambahkan kegiatan contoh. Periksa koneksi dan izin akun admin.',
-      });
+      notifyError(
+        'Gagal Menambahkan Kegiatan Contoh',
+        err instanceof Error
+          ? err.message
+          : 'Periksa koneksi dan izin akun administrator Anda.'
+      );
     } finally {
       setSeeding(false);
     }
@@ -96,18 +106,6 @@ export function AdminOverview({
           </button>
         </div>
       </div>
-
-      {seedMessage && (
-        <div
-          className={`p-3.5 rounded-xl border text-xs font-medium ${
-            seedMessage.type === 'ok'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
-          }`}
-        >
-          {seedMessage.text}
-        </div>
-      )}
 
       {/* KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

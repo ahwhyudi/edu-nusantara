@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Send, Sparkles, XCircle, HelpCircle } from 'lucide-react';
 import type { LiveSession, Participant, QuizAnswer, QuizQuestion } from '../shared/types';
 import { submitQuizAnswerServer } from '../lib/firestoreService';
-import { gradeQuizSubmission } from '../shared/quizScoring';
+import { gradeQuizSubmission, isAnswerMatch } from '../shared/quizScoring';
 import { audioEngine } from '../lib/audioEngine';
 import { sanitizeMediaUrl } from '../lib/urlSafety';
+import { useFeedback } from './ui/FeedbackProvider';
 
 interface QuizArenaProps {
   eventId: string;
@@ -29,12 +30,15 @@ export function QuizArena({
   onPreviewAnswerRecorded,
   onHostReaction,
 }: QuizArenaProps) {
+  const { notifySuccess, notifyError, notifyInfo } = useFeedback();
   const [selectedOption, setSelectedOption] = useState('');
   const [shortAnswerText, setShortAnswerText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [answeredAtMs, setAnsweredAtMs] = useState<number | null>(null);
   const [localResult, setLocalResult] = useState<{
+    submittedAnswer: string;
     isCorrect: boolean;
     basePoints: number;
     speedBonus: number;
@@ -43,17 +47,22 @@ export function QuizArena({
     correctAnswer: string;
   } | null>(null);
 
+  const alreadySubmitted = Boolean(existingAnswer || localResult);
+
   useEffect(() => {
     setSelectedOption('');
     setShortAnswerText('');
     setErrorMsg('');
     setLocalResult(null);
+    setAnsweredAtMs(null);
+    setNowMs(Date.now());
   }, [question?.id]);
 
   useEffect(() => {
+    if (alreadySubmitted || session.quizState === 'closed') return;
     const id = window.setInterval(() => setNowMs(Date.now()), 200);
     return () => window.clearInterval(id);
-  }, []);
+  }, [alreadySubmitted, session.quizState, question?.id]);
 
   if (!question) {
     return (
@@ -68,14 +77,23 @@ export function QuizArena({
   }
 
   const startedAtMs = session.quizStartedAtMs ?? nowMs;
-  const countdownRemainingSec = Math.max(0, Math.ceil((startedAtMs - nowMs) / 1000));
-  const isCountingDown = session.quizState === 'countdown' || (startedAtMs > nowMs && session.quizState === 'open');
-  const elapsedSec = Math.max(0, (nowMs - startedAtMs) / 1000);
+  const effectiveNowMs = alreadySubmitted
+    ? answeredAtMs ?? (existingAnswer ? startedAtMs + existingAnswer.responseMs : nowMs)
+    : nowMs;
+  const countdownRemainingSec = Math.max(0, Math.ceil((startedAtMs - effectiveNowMs) / 1000));
+  const isCountingDown =
+    !alreadySubmitted &&
+    (session.quizState === 'countdown' || (startedAtMs > effectiveNowMs && session.quizState === 'open'));
+  const elapsedSec = Math.max(0, (effectiveNowMs - startedAtMs) / 1000);
   const remainingSec = Math.max(0, Math.ceil(question.durationSeconds - elapsedSec));
-  const timerRatio = Math.max(0, Math.min(1, (question.durationSeconds - elapsedSec) / question.durationSeconds));
+  const timerRatio = Math.max(
+    0,
+    Math.min(1, (question.durationSeconds - elapsedSec) / question.durationSeconds)
+  );
 
-  const alreadySubmitted = Boolean(existingAnswer || localResult);
-  const isClosed = session.quizState === 'closed' || (!isCountingDown && remainingSec <= 0);
+  const isClosed =
+    !alreadySubmitted &&
+    (session.quizState === 'closed' || (!isCountingDown && remainingSec <= 0));
 
   const handleSubmit = async (answerToSend: string) => {
     const trimmed = answerToSend.trim();
@@ -86,6 +104,7 @@ export function QuizArena({
 
     try {
       let outcome: {
+        submittedAnswer: string;
         isCorrect: boolean;
         basePoints: number;
         speedBonus: number;
@@ -121,9 +140,12 @@ export function QuizArena({
           totalPoints: graded.totalPoints,
           responseMs,
           verificationSig: `preview_${Date.now()}`,
+          correctAnswer: previewQuestionMeta.correctAnswer,
+          explanation: previewQuestionMeta.explanation,
         });
 
         outcome = {
+          submittedAnswer: trimmed,
           isCorrect: graded.isCorrect,
           basePoints: graded.basePoints,
           speedBonus: graded.speedBonus,
@@ -144,6 +166,7 @@ export function QuizArena({
         });
 
         outcome = {
+          submittedAnswer: trimmed,
           isCorrect: serverResult.isCorrect,
           basePoints: serverResult.basePoints,
           speedBonus: serverResult.speedBonus,
@@ -153,11 +176,25 @@ export function QuizArena({
         };
       }
 
+      setAnsweredAtMs(Date.now());
       setLocalResult(outcome);
       audioEngine.playSfx(outcome.isCorrect ? 'correct' : 'wrong');
       onHostReaction?.(outcome.isCorrect);
+      if (outcome.isCorrect) {
+        notifySuccess(
+          'Jawaban Benar!',
+          `Anda meraih +${outcome.totalPoints} poin (${outcome.basePoints} dasar + ${outcome.speedBonus} bonus cepat).`
+        );
+      } else {
+        notifyInfo(
+          'Jawaban Terkirim',
+          'Jawaban Anda telah tercatat. Lihat pembahasan dan kunci jawaban di layar.'
+        );
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim jawaban.');
+      const msg = err instanceof Error ? err.message : 'Gagal mengirim jawaban.';
+      setErrorMsg(msg);
+      notifyError('Gagal Mengirim Jawaban', msg);
     } finally {
       setSubmitting(false);
     }
@@ -181,14 +218,20 @@ export function QuizArena({
     ? localResult
     : existingAnswer
     ? {
+        submittedAnswer: existingAnswer.answer,
         isCorrect: existingAnswer.isCorrect,
         basePoints: existingAnswer.basePoints,
         speedBonus: existingAnswer.speedBonus,
         totalPoints: existingAnswer.totalPoints,
-        explanation: previewQuestionMeta?.explanation || '',
-        correctAnswer: previewQuestionMeta?.correctAnswer || '',
+        explanation: existingAnswer.explanation || previewQuestionMeta?.explanation || '',
+        correctAnswer: existingAnswer.correctAnswer || previewQuestionMeta?.correctAnswer || '',
       }
     : null;
+
+  const optionList =
+    question.type === 'true_false' && question.options.length === 0
+      ? ['Benar', 'Salah']
+      : question.options;
 
   return (
     <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
@@ -203,11 +246,24 @@ export function QuizArena({
         </div>
         <div
           className={`inline-flex items-center gap-1.5 text-sm font-bold font-mono-nums ${
-            remainingSec <= 5 && !alreadySubmitted ? 'text-rose-600' : 'text-violet-700'
+            alreadySubmitted
+              ? 'text-emerald-700'
+              : remainingSec <= 5
+              ? 'text-rose-600'
+              : 'text-violet-700'
           }`}
         >
-          <Clock className="w-4 h-4" />
-          {isClosed ? 'Waktu Habis' : `${remainingSec} dtk`}
+          {alreadySubmitted ? (
+            <>
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Selesai Dijawab</span>
+            </>
+          ) : (
+            <>
+              <Clock className="w-4 h-4" />
+              <span>{isClosed ? 'Waktu Habis' : `${remainingSec} dtk`}</span>
+            </>
+          )}
         </div>
       </div>
 
@@ -215,7 +271,11 @@ export function QuizArena({
       <div className="h-1.5 bg-slate-100 w-full">
         <div
           className={`h-full transition-all duration-200 ${
-            remainingSec <= 5 ? 'bg-rose-500' : 'bg-violet-600'
+            alreadySubmitted
+              ? 'bg-emerald-500'
+              : remainingSec <= 5
+              ? 'bg-rose-500'
+              : 'bg-violet-600'
           }`}
           style={{ width: `${isClosed ? 0 : timerRatio * 100}%` }}
         />
@@ -271,8 +331,8 @@ export function QuizArena({
               </form>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {question.options.map((opt, idx) => {
-                  const labelPrefix = ['A', 'B', 'C', 'D', 'E', 'F'][idx] ?? String(idx + 1);
+                {optionList.map((opt, idx) => {
+                  const labelPrefix = String.fromCharCode(65 + idx);
                   const isChosen = selectedOption === opt;
                   return (
                     <button
@@ -361,14 +421,105 @@ export function QuizArena({
               </div>
             </div>
 
-            {(displayOutcome.explanation || session.quizState === 'closed') && (
-              <div className="mt-4 pt-4 border-t border-slate-200/70 text-sm text-slate-800">
-                {displayOutcome.correctAnswer && (
-                  <p className="font-semibold mb-1">
-                    Kunci Jawaban: {displayOutcome.correctAnswer}
-                  </p>
+            {/* Options review with Participant Answer & Correct Answer highlights for Multiple Choice / True-False */}
+            {question.type !== 'short_answer' && optionList.length > 0 && (
+              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {optionList.map((opt, idx) => {
+                  const labelPrefix = String.fromCharCode(65 + idx);
+                  const isParticipantChoice = isAnswerMatch(
+                    question.type,
+                    opt,
+                    displayOutcome.submittedAnswer
+                  );
+                  const isCorrectChoice = Boolean(
+                    displayOutcome.correctAnswer &&
+                      isAnswerMatch(question.type, opt, displayOutcome.correctAnswer)
+                  );
+
+                  let cardStyle = 'bg-white/80 border-slate-200 text-slate-700';
+                  let badgeStyle = 'bg-slate-100 text-slate-700';
+                  if (isCorrectChoice) {
+                    cardStyle = 'bg-white border-emerald-400 ring-1 ring-emerald-400 text-emerald-950 font-semibold';
+                    badgeStyle = 'bg-emerald-600 text-white';
+                  } else if (isParticipantChoice && !displayOutcome.isCorrect) {
+                    cardStyle = 'bg-white border-rose-400 ring-1 ring-rose-400 text-rose-950 font-semibold';
+                    badgeStyle = 'bg-rose-600 text-white';
+                  }
+
+                  return (
+                    <div
+                      key={`${question.id}-review-${idx}`}
+                      className={`p-3 rounded-xl border text-xs sm:text-sm flex items-center justify-between gap-2 ${cardStyle}`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {question.type === 'multiple_choice' && (
+                          <span
+                            className={`w-6 h-6 rounded-md font-mono-nums font-bold text-xs flex items-center justify-center shrink-0 ${badgeStyle}`}
+                          >
+                            {labelPrefix}
+                          </span>
+                        )}
+                        <span className="break-words">{opt}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                        {isParticipantChoice && (
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                              displayOutcome.isCorrect
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            Jawaban Anda
+                          </span>
+                        )}
+                        {isCorrectChoice && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[11px] font-bold">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Benar
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Explicit Participant Answer & Correct Answer Summary */}
+            {(displayOutcome.submittedAnswer || displayOutcome.correctAnswer) && (
+              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {displayOutcome.submittedAnswer && (
+                  <div
+                    className={`p-3.5 rounded-lg bg-white/90 border text-sm ${
+                      displayOutcome.isCorrect ? 'border-emerald-200' : 'border-rose-200'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-slate-500 mb-0.5">
+                      Jawaban Anda:
+                    </div>
+                    <div className="font-semibold text-slate-900 break-words">
+                      {displayOutcome.submittedAnswer}
+                    </div>
+                  </div>
                 )}
-                {displayOutcome.explanation && <p>{displayOutcome.explanation}</p>}
+                {displayOutcome.correctAnswer && (
+                  <div className="p-3.5 rounded-lg bg-white/90 border border-emerald-300 text-sm">
+                    <div className="text-xs font-semibold text-emerald-700 mb-0.5">
+                      Jawaban yang Benar:
+                    </div>
+                    <div className="font-bold text-emerald-950 break-words">
+                      {displayOutcome.correctAnswer}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {displayOutcome.explanation && (
+              <div className="mt-4 pt-4 border-t border-slate-200/70 text-sm text-slate-800">
+                <span className="font-semibold">Pembahasan: </span>
+                {displayOutcome.explanation}
               </div>
             )}
           </div>

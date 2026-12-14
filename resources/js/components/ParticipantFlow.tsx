@@ -33,7 +33,7 @@ import type {
 import {
   bindParticipantSession,
   clearParticipantSession,
-  lookupEventByAccessCode,
+  lookupEventWithParticipantsByAccessCode,
   restoreParticipantSession,
   setParticipantPresence,
   subscribeAudioAssets,
@@ -70,6 +70,7 @@ import { QuizArena } from './QuizArena';
 import { CodingGameView } from './CodingGameView';
 import { LeaderboardView } from './LeaderboardView';
 import { audioEngine } from '../lib/audioEngine';
+import { useFeedback } from './ui/FeedbackProvider';
 
 interface ParticipantFlowProps {
   appSettings: AppSettings;
@@ -78,13 +79,16 @@ interface ParticipantFlowProps {
 }
 
 const STORAGE_KEY = 'nel_participant_session_v1';
+const PREVIEW_STATE_KEY = 'nel_participant_preview_v1';
 
 export function ParticipantFlow({
   appSettings,
   onBackToPortal,
   initialAccessCode = '',
 }: ParticipantFlowProps) {
+  const { notifySuccess, notifyError, notifyInfo, confirm } = useFeedback();
   const [step, setStep] = useState<'code' | 'select' | 'pin' | 'room'>('code');
+  const [restoringSession, setRestoringSession] = useState<boolean>(() => !initialAccessCode);
   const [codeInput, setCodeInput] = useState(initialAccessCode);
   const [lookupError, setLookupError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -116,13 +120,62 @@ export function ParticipantFlow({
 
   // Local audio toggle for participant
   const [localAudioOn, setLocalAudioOn] = useState(false);
-  const [previewModeTab, setPreviewModeTab] = useState<SessionMode>('presentation');
-  const [previewQuestionIdx, setPreviewQuestionIdx] = useState(0);
-  const [previewSlideIdx, setPreviewSlideIdx] = useState(0);
+  const [previewModeTab, setPreviewModeTab] = useState<SessionMode>(() => {
+    try {
+      const raw = window.sessionStorage.getItem(PREVIEW_STATE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { tab?: SessionMode };
+        if (parsed.tab) return parsed.tab;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 'presentation';
+  });
+  const [previewQuestionIdx, setPreviewQuestionIdx] = useState<number>(() => {
+    try {
+      const raw = window.sessionStorage.getItem(PREVIEW_STATE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { qIdx?: number };
+        if (typeof parsed.qIdx === 'number') return parsed.qIdx;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 0;
+  });
+  const [previewSlideIdx, setPreviewSlideIdx] = useState<number>(() => {
+    try {
+      const raw = window.sessionStorage.getItem(PREVIEW_STATE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { sIdx?: number };
+        if (typeof parsed.sIdx === 'number') return parsed.sIdx;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 0;
+  });
   const [previewHostOverride, setPreviewHostOverride] = useState<{
     text: string;
     expression: LiveSession['hostExpression'];
   } | null>(null);
+
+  useEffect(() => {
+    if (!isPreviewMode) return;
+    try {
+      window.sessionStorage.setItem(
+        PREVIEW_STATE_KEY,
+        JSON.stringify({
+          tab: previewModeTab,
+          qIdx: previewQuestionIdx,
+          sIdx: previewSlideIdx,
+        })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [isPreviewMode, previewModeTab, previewQuestionIdx, previewSlideIdx]);
 
   // Network connectivity monitor
   useEffect(() => {
@@ -139,22 +192,40 @@ export function ParticipantFlow({
   // Attempt session recovery on mount or handle initial code
   useEffect(() => {
     if (initialAccessCode) {
+      setRestoringSession(false);
       handleLookupCode(initialAccessCode);
       return;
     }
     let cancelled = false;
+    let savedParsed: {
+      accessCode?: string;
+      participantId?: string;
+      isPreview?: boolean;
+      step?: string;
+    } | null = null;
     try {
       const saved = sessionStorage.getItem(STORAGE_KEY);
       if (saved) {
-        const parsed = JSON.parse(saved) as {
-          accessCode: string;
-          participantId: string;
-          isPreview: boolean;
+        savedParsed = JSON.parse(saved) as {
+          accessCode?: string;
+          participantId?: string;
+          isPreview?: boolean;
+          step?: string;
         };
-        if (parsed.isPreview && parsed.accessCode === DEMO_EVENT_CODE) {
-          const part = DEMO_PARTICIPANTS.find((p) => p.id === parsed.participantId);
-          if (part) {
-            enterPreviewRoom(part);
+        if (savedParsed.isPreview && savedParsed.accessCode === DEMO_EVENT_CODE) {
+          if (savedParsed.participantId) {
+            const part = DEMO_PARTICIPANTS.find((p) => p.id === savedParsed?.participantId);
+            if (part) {
+              enterPreviewRoom(part);
+              setRestoringSession(false);
+              return;
+            }
+          } else if (savedParsed.step === 'select') {
+            setIsPreviewMode(true);
+            setActiveEvent(DEMO_EVENT);
+            setParticipants(DEMO_PARTICIPANTS);
+            setStep('select');
+            setRestoringSession(false);
             return;
           }
         }
@@ -164,15 +235,24 @@ export function ParticipantFlow({
     }
 
     restoreParticipantSession()
-      .then((restored) => {
-        if (cancelled || !restored) return;
-        setIsPreviewMode(false);
-        setActiveEvent(restored.event);
-        setSelectedParticipant(restored.participant);
-        setStep('room');
-        setParticipantPresence(restored.participant.id, true).catch(() => {});
+      .then(async (restored) => {
+        if (cancelled) return;
+        if (restored) {
+          setIsPreviewMode(false);
+          setActiveEvent(restored.event);
+          setSelectedParticipant(restored.participant);
+          setStep('room');
+          setParticipantPresence(restored.participant.id, true).catch(() => {});
+          return;
+        }
+        if (savedParsed?.accessCode && savedParsed.step === 'select') {
+          await handleLookupCode(savedParsed.accessCode);
+        }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setRestoringSession(false);
+      });
 
     return () => {
       cancelled = true;
@@ -211,12 +291,17 @@ export function ParticipantFlow({
       setActiveEvent(DEMO_EVENT);
       setParticipants(DEMO_PARTICIPANTS);
       setStep('select');
+      sessionStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ accessCode: DEMO_EVENT_CODE, isPreview: true, step: 'select' })
+      );
       return;
     }
 
     setLoading(true);
     try {
-      const evt = await lookupEventByAccessCode(clean);
+      const { event: evt, participants: evtParticipants } =
+        await lookupEventWithParticipantsByAccessCode(clean);
       if (!evt) {
         setLookupError('Kode kegiatan tidak ditemukan atau belum aktif.');
         return;
@@ -227,8 +312,13 @@ export function ParticipantFlow({
       }
       setIsPreviewMode(false);
       setActiveEvent(evt);
+      setParticipants(evtParticipants);
       setSelectError('');
       setStep('select');
+      sessionStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ accessCode: evt.accessCode, isPreview: false, step: 'select' })
+      );
     } catch (err) {
       setLookupError(classifyParticipantLookupError(err, isOnline));
     } finally {
@@ -236,12 +326,12 @@ export function ParticipantFlow({
     }
   };
 
-  // Subscribe to Firestore participant list (during selection) & live event data (when bound in room)
+  // Subscribe to live event data when bound in room (or fallback participant fetch if missing)
   useEffect(() => {
     if (!activeEvent || isPreviewMode) return;
 
     const unsubs: Array<() => void> = [];
-    if (step === 'select' || step === 'pin') {
+    if ((step === 'select' || step === 'pin') && participants.length === 0) {
       unsubs.push(subscribeParticipants(activeEvent.id, setParticipants));
     }
 
@@ -260,7 +350,7 @@ export function ParticipantFlow({
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [activeEvent, isPreviewMode, step, selectedParticipant?.id]);
+  }, [activeEvent?.id, isPreviewMode, step, selectedParticipant?.id, participants.length]);
 
   // Scoped single-question & own-answer subscription only when a quiz question is active
   useEffect(() => {
@@ -299,7 +389,7 @@ export function ParticipantFlow({
     activeEvent?.id,
     isPreviewMode,
     step,
-    selectedParticipant,
+    selectedParticipant?.id,
     session?.mode,
     session?.activeQuestionId,
     session?.quizState,
@@ -418,13 +508,17 @@ export function ParticipantFlow({
           })
         );
         setStep('room');
-      } catch (err) {
-        setSelectError(
-          formatParticipantActionError(
-            err,
-            'Gagal mengikat sesi peserta. Silakan masukkan kode kegiatan ulang.'
-          )
+        notifySuccess(
+          'Berhasil Masuk Ruang Kegiatan',
+          `Selamat mengikuti "${activeEvent.title}", ${participant.fullName}!`
         );
+      } catch (err) {
+        const msg = formatParticipantActionError(
+          err,
+          'Gagal mengikat sesi peserta. Silakan masukkan kode kegiatan ulang.'
+        );
+        setSelectError(msg);
+        notifyError('Gagal Masuk Kegiatan', msg);
       } finally {
         setLoading(false);
       }
@@ -439,7 +533,9 @@ export function ParticipantFlow({
     try {
       const valid = await verifyParticipantPin(activeEvent.id, selectedParticipant.id, pinInput);
       if (!valid) {
-        setPinError('PIN peserta tidak sesuai. Periksa kembali PIN Anda.');
+        const msg = 'PIN peserta tidak sesuai. Periksa kembali PIN Anda.';
+        setPinError(msg);
+        notifyError('PIN Salah', msg);
         return;
       }
       await setParticipantPresence(selectedParticipant.id, true).catch(() => {});
@@ -452,16 +548,28 @@ export function ParticipantFlow({
         })
       );
       setStep('room');
-    } catch (err) {
-      setPinError(
-        formatParticipantActionError(err, 'Gagal memverifikasi PIN. Coba lagi.')
+      notifySuccess(
+        'PIN Terverifikasi',
+        `Selamat datang di "${activeEvent.title}", ${selectedParticipant.fullName}!`
       );
+    } catch (err) {
+      const msg = formatParticipantActionError(err, 'Gagal memverifikasi PIN. Coba lagi.');
+      setPinError(msg);
+      notifyError('Verifikasi PIN Gagal', msg);
     } finally {
       setLoading(false);
     }
   };
 
   const handleLeaveRoom = async () => {
+    const ok = await confirm({
+      tone: 'warning',
+      title: 'Keluar dari Ruang Kegiatan?',
+      message: 'Anda akan keluar dari sesi live saat ini dan perlu memilih nama lagi jika ingin masuk kembali.',
+      confirmLabel: 'Ya, Keluar',
+      cancelLabel: 'Tetap di Ruang',
+    });
+    if (!ok) return;
     audioEngine.stopMusic();
     if (!isPreviewMode) {
       if (selectedParticipant) {
@@ -470,13 +578,23 @@ export function ParticipantFlow({
       await clearParticipantSession().catch(() => {});
     }
     sessionStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem(PREVIEW_STATE_KEY);
     setStep('code');
     setSelectedParticipant(null);
     setActiveEvent(null);
     setQuestions([]);
     setQuizAnswers([]);
     setGameResults([]);
+    notifyInfo('Keluar dari Ruang', 'Anda telah keluar dari ruang kegiatan.');
   };
+
+  if (restoringSession) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-sm text-slate-600">
+        Memulihkan sesi peserta...
+      </div>
+    );
+  }
 
   // --- Step 1: Enter Event Code ---
   if (step === 'code') {
@@ -573,6 +691,8 @@ export function ParticipantFlow({
               if (!isPreviewMode) {
                 clearParticipantSession().catch(() => {});
               }
+              sessionStorage.removeItem(STORAGE_KEY);
+              sessionStorage.removeItem(PREVIEW_STATE_KEY);
               setActiveEvent(null);
               setSelectError('');
               setStep('code');
@@ -855,7 +975,7 @@ export function ParticipantFlow({
 
             <button
               type="button"
-              onClick={handleLeaveRoom}
+              onClick={() => void handleLeaveRoom()}
               aria-label="Keluar dari kegiatan"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:text-rose-700 hover:border-rose-200 whitespace-nowrap"
             >

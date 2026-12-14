@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   ArrowRight,
   Bot,
@@ -15,70 +15,150 @@ import {
 } from './lib/firestoreService';
 import type { AppSettings } from './shared/types';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ParticipantFlow } from './components/ParticipantFlow';
-import { AdminDashboard } from './components/AdminDashboard';
+import { FeedbackProvider } from './components/ui/FeedbackProvider';
 import { VirtualHostsStage } from './components/VirtualHosts';
 import { DEMO_EVENT_CODE } from './lib/demoSandbox';
 import { sanitizeMediaUrl } from './lib/urlSafety';
 
+const ParticipantFlow = lazy(() =>
+  import('./components/ParticipantFlow').then((m) => ({ default: m.ParticipantFlow }))
+);
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+
 type ViewRoute = 'portal' | 'participant' | 'admin';
 
+const ACTIVE_ROUTE_KEY = 'nel_active_route';
+
+function getInitialRouteState(): { route: ViewRoute; initialCode: string } {
+  if (typeof window === 'undefined') {
+    return { route: 'portal', initialCode: '' };
+  }
+  const pathname = window.location.pathname.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+
+  if (params.get('autostart') === '1') {
+    return { route: 'participant', initialCode: DEMO_EVENT_CODE };
+  }
+  if (params.get('mode') === 'admin' || pathname.startsWith('/admin')) {
+    return { route: 'admin', initialCode: '' };
+  }
+  if (pathname.startsWith('/join') || pathname.startsWith('/participant')) {
+    return { route: 'participant', initialCode: '' };
+  }
+
+  try {
+    const saved = window.sessionStorage.getItem(ACTIVE_ROUTE_KEY);
+    if (saved === 'admin' || saved === 'participant') {
+      return { route: saved, initialCode: '' };
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+  return { route: 'portal', initialCode: '' };
+}
+
 function MainApp() {
-  const [route, setRoute] = useState<ViewRoute>('portal');
+  const initialRouteState = getInitialRouteState();
+  const [route, setRoute] = useState<ViewRoute>(initialRouteState.route);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [quickCode, setQuickCode] = useState('');
-  const [participantInitialCode, setParticipantInitialCode] = useState('');
+  const [participantInitialCode, setParticipantInitialCode] = useState(
+    initialRouteState.initialCode
+  );
 
   useEffect(() => {
+    let unsubSettings: (() => void) | null = null;
     const unsubAuth = subscribeLaravelAuth((u) => {
       setUser(u);
       setAuthReady(true);
+      if (!unsubSettings) {
+        unsubSettings = subscribeAppSettings(setAppSettings);
+      }
     });
-    const unsubSettings = subscribeAppSettings(setAppSettings);
 
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
-      setParticipantInitialCode(DEMO_EVENT_CODE);
-      setRoute('participant');
-    } else if (params.get('mode') === 'admin') {
-      setRoute('admin');
+    try {
+      window.sessionStorage.setItem(ACTIVE_ROUTE_KEY, route);
+    } catch {
+      // Ignore storage restrictions
+    }
+
+    const expectedPath =
+      route === 'admin' ? '/admin' : route === 'participant' ? '/join' : '/';
+    if (
+      route !== 'portal' &&
+      window.location.pathname.toLowerCase() !== expectedPath &&
+      !window.location.pathname.toLowerCase().startsWith('/participant')
+    ) {
+      window.history.replaceState(null, '', expectedPath);
     }
 
     return () => {
       unsubAuth();
-      unsubSettings();
+      unsubSettings?.();
     };
   }, []);
+
+  const navigateTo = (nextRoute: ViewRoute) => {
+    setRoute(nextRoute);
+    try {
+      window.sessionStorage.setItem(ACTIVE_ROUTE_KEY, nextRoute);
+    } catch {
+      // Ignore storage restrictions
+    }
+    const targetPath =
+      nextRoute === 'admin' ? '/admin' : nextRoute === 'participant' ? '/join' : '/';
+    if (window.location.pathname !== targetPath || window.location.search) {
+      window.history.replaceState(null, '', targetPath);
+    }
+  };
 
   const handleQuickJoin = (e: React.FormEvent) => {
     e.preventDefault();
     setParticipantInitialCode(quickCode.trim().toUpperCase());
-    setRoute('participant');
+    navigateTo('participant');
   };
 
   if (route === 'participant') {
     return (
-      <ParticipantFlow
-        appSettings={appSettings}
-        initialAccessCode={participantInitialCode}
-        onBackToPortal={() => {
-          setParticipantInitialCode('');
-          setRoute('portal');
-        }}
-      />
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-sm text-slate-600">
+            Memuat ruang peserta...
+          </div>
+        }
+      >
+        <ParticipantFlow
+          appSettings={appSettings}
+          initialAccessCode={participantInitialCode}
+          onBackToPortal={() => {
+            setParticipantInitialCode('');
+            navigateTo('portal');
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (route === 'admin') {
     return (
-      <AdminDashboard
-        user={user}
-        authReady={authReady}
-        appSettings={appSettings}
-        onBackToPortal={() => setRoute('portal')}
-      />
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-sm text-slate-600">
+            Memuat dashboard admin...
+          </div>
+        }
+      >
+        <AdminDashboard
+          user={user}
+          authReady={authReady}
+          appSettings={appSettings}
+          onBackToPortal={() => navigateTo('portal')}
+        />
+      </Suspense>
     );
   }
 
@@ -120,7 +200,7 @@ function MainApp() {
               type="button"
               onClick={() => {
                 setParticipantInitialCode(DEMO_EVENT_CODE);
-                setRoute('participant');
+                navigateTo('participant');
               }}
               className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
             >
@@ -128,7 +208,7 @@ function MainApp() {
             </button>
             <button
               type="button"
-              onClick={() => setRoute('admin')}
+              onClick={() => navigateTo('admin')}
               className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
             >
               Panel Pemateri
@@ -138,7 +218,7 @@ function MainApp() {
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => setRoute('admin')}
+              onClick={() => navigateTo('admin')}
               className="px-4 py-2 text-xs font-semibold text-white bg-violet-700 rounded-xl hover:bg-violet-800 transition-colors whitespace-nowrap shrink-0"
             >
               Masuk Admin
@@ -197,7 +277,7 @@ function MainApp() {
                   type="button"
                   onClick={() => {
                     setParticipantInitialCode(DEMO_EVENT_CODE);
-                    setRoute('participant');
+                    navigateTo('participant');
                   }}
                   className="text-xs font-semibold text-blue-700 hover:underline"
                 >
@@ -205,7 +285,7 @@ function MainApp() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setRoute('admin')}
+                  onClick={() => navigateTo('admin')}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-violet-700"
                 >
                   <ShieldCheck className="w-4 h-4 text-violet-700" />
@@ -293,14 +373,14 @@ function MainApp() {
           <div className="flex items-center gap-4">
             <button
               type="button"
-              onClick={() => setRoute('participant')}
+              onClick={() => navigateTo('participant')}
               className="hover:text-slate-900"
             >
               Portal Peserta
             </button>
             <button
               type="button"
-              onClick={() => setRoute('admin')}
+              onClick={() => navigateTo('admin')}
               className="hover:text-slate-900"
             >
               Dashboard Admin
@@ -315,7 +395,9 @@ function MainApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <MainApp />
+      <FeedbackProvider>
+        <MainApp />
+      </FeedbackProvider>
     </ErrorBoundary>
   );
 }

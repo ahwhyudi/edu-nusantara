@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -39,6 +39,7 @@ import {
   saveSlide,
   updateLiveSession,
 } from '../../lib/firestoreService';
+import { useFeedback } from '../ui/FeedbackProvider';
 import {
   formatFileSize,
   getNextSlideOrderIndex,
@@ -47,7 +48,10 @@ import {
 import { uploadBlobToStorage } from '../../lib/storageService';
 import { PresentationStage } from '../PresentationStage';
 import { PresenterModeView } from './PresenterModeView';
-import { PresentationUploadModal } from './PresentationUploadModal';
+
+const PresentationUploadModal = lazy(() =>
+  import('./PresentationUploadModal').then((m) => ({ default: m.PresentationUploadModal }))
+);
 
 interface AdminPresentationsProps {
   event: TrainingEvent | null;
@@ -59,6 +63,7 @@ interface AdminPresentationsProps {
   ownerUid?: string;
   adminRole?: AdminRole | null;
   defaultViewMode?: 'editor' | 'presenter';
+  onViewModeChange?: (mode: 'editor' | 'presenter') => void;
 }
 
 const TEMPLATES: Array<{ id: SlideTemplate; label: string }> = [
@@ -88,9 +93,14 @@ export function AdminPresentations({
   ownerUid = '',
   adminRole = null,
   defaultViewMode = 'editor',
+  onViewModeChange,
 }: AdminPresentationsProps) {
   const canDelete = canDeleteMaterials(adminRole, event?.ownerUid, ownerUid);
   const [viewMode, setViewMode] = useState<'editor' | 'presenter'>(defaultViewMode);
+  const updateViewMode = (nextMode: 'editor' | 'presenter') => {
+    setViewMode(nextMode);
+    onViewModeChange?.(nextMode);
+  };
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [selectedSlideId, setSelectedSlideId] = useState<string | null>(null);
   const [moduleFilter, setModuleFilter] = useState<string>('ALL');
@@ -113,11 +123,11 @@ export function AdminPresentations({
   const [hostDialog, setHostDialog] = useState('');
   const [hostSpeaker, setHostSpeaker] = useState<HostSpeaker>('A');
 
+  const { notifySuccess, notifyError, notifyWarning, confirm } = useFeedback();
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [seedingDeck, setSeedingDeck] = useState(false);
   const [deletingDeckId, setDeletingDeckId] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState('');
 
   useEffect(() => {
     setViewMode(defaultViewMode);
@@ -169,21 +179,25 @@ export function AdminPresentations({
       moduleFilter !== 'ALL' && moduleFilter !== 'Materi Umum'
         ? moduleFilter
         : moduleTitle.trim() || 'Materi 1: Pengenalan';
-    const newId = await saveSlide({
-      eventId: event.id,
-      orderIndex: getNextSlideOrderIndex(slides),
-      moduleTitle: activeModule,
-      template: newSlideTemplate,
-      renderMode: 'template',
-      title: `Slide Baru ${slides.length + 1}`,
-      subtitle: 'Subjudul materi pembelajaran',
-      bodyText: 'Tuliskan poin-poin utama materi yang ingin disampaikan kepada peserta.',
-      bgColor: isDark ? '#1E1B4B' : '#FFFFFF',
-      textColor: isDark ? '#FFFFFF' : '#0F172A',
-      hostSpeaker: 'A',
-    });
-    setSelectedSlideId(newId);
-    setStatusMessage('Slide baru berhasil ditambahkan.');
+    try {
+      const newId = await saveSlide({
+        eventId: event.id,
+        orderIndex: getNextSlideOrderIndex(slides),
+        moduleTitle: activeModule,
+        template: newSlideTemplate,
+        renderMode: 'template',
+        title: `Slide Baru ${slides.length + 1}`,
+        subtitle: 'Subjudul materi pembelajaran',
+        bodyText: 'Tuliskan poin-poin utama materi yang ingin disampaikan kepada peserta.',
+        bgColor: isDark ? '#1E1B4B' : '#FFFFFF',
+        textColor: isDark ? '#FFFFFF' : '#0F172A',
+        hostSpeaker: 'A',
+      });
+      setSelectedSlideId(newId);
+      notifySuccess('Slide Baru Ditambahkan', 'Silakan sunting konten slide di panel editor.');
+    } catch (err) {
+      notifyError('Gagal Menambah Slide', err instanceof Error ? err.message : 'Coba lagi.');
+    }
   };
 
   const handleSeedStarterDeck = async () => {
@@ -191,45 +205,57 @@ export function AdminPresentations({
     try {
       const added = await addStarterPresentationDeck(event.id, slides);
       setModuleFilter('ALL');
-      setStatusMessage(`${added} slide paket materi contoh berhasil ditambahkan.`);
+      notifySuccess(
+        'Paket Materi Contoh Ditambahkan',
+        `${added} slide materi contoh berhasil ditambahkan ke kegiatan.`
+      );
+    } catch (err) {
+      notifyError(
+        'Gagal Menambah Materi Contoh',
+        err instanceof Error ? err.message : 'Tidak dapat menambahkan paket materi.'
+      );
     } finally {
       setSeedingDeck(false);
     }
   };
 
   const handleDuplicate = async (slide: PresentationSlide) => {
-    const newId = await saveSlide({
-      eventId: event.id,
-      orderIndex: getNextSlideOrderIndex(slides),
-      moduleTitle: slide.moduleTitle,
-      template: slide.template,
-      renderMode: slide.renderMode,
-      title: `${slide.title} (Salinan)`,
-      subtitle: slide.subtitle,
-      bodyText: slide.bodyText,
-      imageUrl: slide.imageUrl,
-      thumbnailUrl: slide.thumbnailUrl,
-      videoUrl: slide.videoUrl,
-      aspectRatio: slide.aspectRatio,
-      attachmentLabel: slide.attachmentLabel,
-      attachmentUrl: slide.attachmentUrl,
-      bgColor: slide.bgColor,
-      textColor: slide.textColor,
-      presenterNotes: slide.presenterNotes,
-      hostDialog: slide.hostDialog,
-      hostSpeaker: slide.hostSpeaker,
-    });
-    setSelectedSlideId(newId);
-    setStatusMessage('Slide berhasil diduplikasi.');
+    try {
+      const newId = await saveSlide({
+        eventId: event.id,
+        orderIndex: getNextSlideOrderIndex(slides),
+        moduleTitle: slide.moduleTitle,
+        template: slide.template,
+        renderMode: slide.renderMode,
+        title: `${slide.title} (Salinan)`,
+        subtitle: slide.subtitle,
+        bodyText: slide.bodyText,
+        imageUrl: slide.imageUrl,
+        thumbnailUrl: slide.thumbnailUrl,
+        videoUrl: slide.videoUrl,
+        aspectRatio: slide.aspectRatio,
+        attachmentLabel: slide.attachmentLabel,
+        attachmentUrl: slide.attachmentUrl,
+        bgColor: slide.bgColor,
+        textColor: slide.textColor,
+        presenterNotes: slide.presenterNotes,
+        hostDialog: slide.hostDialog,
+        hostSpeaker: slide.hostSpeaker,
+      });
+      setSelectedSlideId(newId);
+      notifySuccess('Slide Diduplikasi', `Salinan slide "${slide.title}" berhasil dibuat.`);
+    } catch (err) {
+      notifyError('Gagal Menduplikasi Slide', err instanceof Error ? err.message : 'Coba lagi.');
+    }
   };
 
   const handleUploadSlideImage = async (file: File) => {
     if (!file.type.startsWith('image/')) {
-      setStatusMessage('Pilih file gambar berformat PNG, JPG, WebP, atau SVG.');
+      notifyWarning('Format Gambar Tidak Didukung', 'Pilih file gambar berformat PNG, JPG, WebP, atau SVG.');
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      setStatusMessage('Ukuran gambar maksimal 10 MB.');
+      notifyWarning('Ukuran Gambar Terlalu Besar', 'Ukuran gambar maksimal 10 MB.');
       return;
     }
     setUploadingImage(true);
@@ -242,9 +268,15 @@ export function AdminPresentations({
       );
       setImageUrl(uploaded.downloadUrl);
       setThumbnailUrl(uploaded.downloadUrl);
-      setStatusMessage('Gambar berhasil diunggah ke Storage Laravel. Klik Simpan Perubahan Slide untuk menerapkan.');
+      notifySuccess(
+        'Gambar Slide Terunggah',
+        'Gambar berhasil diunggah. Klik Simpan Perubahan Slide untuk menerapkan.'
+      );
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Gagal mengunggah gambar slide.');
+      notifyError(
+        'Gagal Mengunggah Gambar',
+        err instanceof Error ? err.message : 'Gagal mengunggah gambar slide.'
+      );
     } finally {
       setUploadingImage(false);
     }
@@ -286,10 +318,11 @@ export function AdminPresentations({
     e.preventDefault();
     if (!selectedSlide) return;
     setSaving(true);
-    setStatusMessage('');
     try {
       await persistCurrentSlide();
-      setStatusMessage('Perubahan slide tersimpan ke database.');
+      notifySuccess('Slide Disimpan', 'Perubahan konten slide berhasil disimpan ke database.');
+    } catch (err) {
+      notifyError('Gagal Menyimpan Slide', err instanceof Error ? err.message : 'Coba lagi.');
     } finally {
       setSaving(false);
     }
@@ -298,14 +331,18 @@ export function AdminPresentations({
   const handleSaveAndPushLive = async () => {
     if (!selectedSlide) return;
     setSaving(true);
-    setStatusMessage('');
     try {
       const saved = await persistCurrentSlide();
       if (saved) {
         const idx = Math.max(0, slides.findIndex((s) => s.id === saved.id));
         await pushSlideLive(event.id, saved, idx);
-        setStatusMessage(`Slide "${saved.title}" disimpan dan ditayangkan real-time ke seluruh peserta.`);
+        notifySuccess(
+          'Slide Disimpan & Ditayangkan',
+          `Slide "${saved.title}" kini aktif real-time di seluruh layar peserta.`
+        );
       }
+    } catch (err) {
+      notifyError('Gagal Menayangkan Slide', err instanceof Error ? err.message : 'Coba lagi.');
     } finally {
       setSaving(false);
     }
@@ -314,23 +351,57 @@ export function AdminPresentations({
   const handlePushDeckLive = async (deck: PresentationDeck) => {
     const firstSlideIdx = slides.findIndex((s) => s.sourceDeckId === deck.id);
     if (firstSlideIdx === -1) {
-      setStatusMessage(`Slide untuk materi "${deck.title}" tidak ditemukan.`);
+      notifyWarning('Slide Tidak Ditemukan', `Slide untuk materi "${deck.title}" tidak ditemukan.`);
       return;
     }
-    const targetSlide = slides[firstSlideIdx];
-    await pushSlideLive(event.id, targetSlide, firstSlideIdx);
-    setSelectedSlideId(targetSlide.id);
-    setModuleFilter('ALL');
-    setStatusMessage(`Materi "${deck.title}" mulai ditayangkan real-time ke seluruh peserta.`);
+    try {
+      const targetSlide = slides[firstSlideIdx];
+      await pushSlideLive(event.id, targetSlide, firstSlideIdx);
+      setSelectedSlideId(targetSlide.id);
+      setModuleFilter('ALL');
+      notifySuccess(
+        'Materi Ditayangkan Live',
+        `Materi "${deck.title}" mulai ditayangkan real-time ke seluruh peserta.`
+      );
+    } catch (err) {
+      notifyError('Gagal Menayangkan Materi', err instanceof Error ? err.message : 'Coba lagi.');
+    }
   };
 
   const handleDeleteDeck = async (deck: PresentationDeck) => {
+    const ok = await confirm({
+      tone: 'danger',
+      title: 'Hapus File Materi Ini?',
+      message: `File materi "${deck.title}" beserta seluruh slide turunannya akan dihapus permanen.`,
+      confirmLabel: 'Ya, Hapus Materi',
+      cancelLabel: 'Batal',
+    });
+    if (!ok) return;
     setDeletingDeckId(deck.id);
     try {
       await deletePresentationDeck(deck, slides, true);
-      setStatusMessage(`Materi "${deck.title}" beserta slide turunannya telah dihapus.`);
+      notifySuccess('Materi Dihapus', `Materi "${deck.title}" beserta slide turunannya telah dihapus.`);
+    } catch (err) {
+      notifyError('Gagal Menghapus Materi', err instanceof Error ? err.message : 'Coba lagi.');
     } finally {
       setDeletingDeckId(null);
+    }
+  };
+
+  const handleDeleteSlide = async (slide: PresentationSlide) => {
+    const ok = await confirm({
+      tone: 'danger',
+      title: 'Hapus Slide Ini?',
+      message: `Slide "${slide.title}" akan dihapus dari daftar presentasi kegiatan ini.`,
+      confirmLabel: 'Ya, Hapus Slide',
+      cancelLabel: 'Batal',
+    });
+    if (!ok) return;
+    try {
+      await deleteSlide(slide.id);
+      notifySuccess('Slide Dihapus', `Slide "${slide.title}" telah dihapus.`);
+    } catch (err) {
+      notifyError('Gagal Menghapus Slide', err instanceof Error ? err.message : 'Coba lagi.');
     }
   };
 
@@ -350,7 +421,7 @@ export function AdminPresentations({
           <div className="inline-flex p-1 bg-white border border-slate-200 rounded-xl">
             <button
               type="button"
-              onClick={() => setViewMode('editor')}
+              onClick={() => updateViewMode('editor')}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
                 viewMode === 'editor'
                   ? 'bg-violet-700 text-white'
@@ -362,7 +433,7 @@ export function AdminPresentations({
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('presenter')}
+              onClick={() => updateViewMode('presenter')}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
                 viewMode === 'presenter'
                   ? 'bg-violet-700 text-white'
@@ -399,19 +470,6 @@ export function AdminPresentations({
         </div>
       </div>
 
-      {statusMessage && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center justify-between gap-3">
-          <span>{statusMessage}</span>
-          <button
-            type="button"
-            onClick={() => setStatusMessage('')}
-            className="text-emerald-700 hover:underline font-semibold shrink-0"
-          >
-            Tutup
-          </button>
-        </div>
-      )}
-
       {/* Pustaka File Materi Unggahan (PPTX / PDF) */}
       {viewMode === 'editor' && decks.length > 0 && (
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
@@ -420,7 +478,7 @@ export function AdminPresentations({
               Pustaka File Materi Tersimpan ({decks.length})
             </h2>
             <span className="text-xs text-slate-500">
-              File asli tersimpan di Storage Laravel & dapat diunduh ulang kapan saja
+              File asli tersimpan di penyimpanan server & dapat diunduh ulang kapan saja
             </span>
           </div>
 
@@ -672,7 +730,7 @@ export function AdminPresentations({
                           {canDelete && (
                             <button
                               type="button"
-                              onClick={() => deleteSlide(s.id)}
+                              onClick={() => void handleDeleteSlide(s)}
                               aria-label={`Hapus slide ${s.title}`}
                               className="p-1 text-slate-400 hover:text-rose-600"
                             >
@@ -705,7 +763,7 @@ export function AdminPresentations({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setViewMode('presenter')}
+                        onClick={() => updateViewMode('presenter')}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                       >
                         <MonitorPlay className="w-3.5 h-3.5" />
@@ -1020,27 +1078,32 @@ export function AdminPresentations({
         </div>
       )}
 
-      <PresentationUploadModal
-        open={uploadModalOpen}
-        eventId={event.id}
-        uploadedByUid={ownerUid}
-        existingSlides={slides}
-        existingDecks={decks}
-        canReplaceExisting={canDelete}
-        onClose={() => setUploadModalOpen(false)}
-        onPublished={({ deckTitle, slideCount, publishedLive, firstSlideId }) => {
-          setUploadModalOpen(false);
-          setModuleFilter('ALL');
-          if (firstSlideId) {
-            setSelectedSlideId(firstSlideId);
-          }
-          setStatusMessage(
-            publishedLive
-              ? `Materi "${deckTitle}" (${slideCount} slide) berhasil dipublikasikan dan sedang ditayangkan real-time ke seluruh peserta.`
-              : `Materi "${deckTitle}" (${slideCount} slide) berhasil disimpan dan dipublikasikan ke daftar slide.`
-          );
-        }}
-      />
+      {uploadModalOpen && (
+        <Suspense fallback={null}>
+          <PresentationUploadModal
+            open={uploadModalOpen}
+            eventId={event.id}
+            uploadedByUid={ownerUid}
+            existingSlides={slides}
+            existingDecks={decks}
+            canReplaceExisting={canDelete}
+            onClose={() => setUploadModalOpen(false)}
+            onPublished={({ deckTitle, slideCount, publishedLive, firstSlideId }) => {
+              setUploadModalOpen(false);
+              setModuleFilter('ALL');
+              if (firstSlideId) {
+                setSelectedSlideId(firstSlideId);
+              }
+              notifySuccess(
+                publishedLive ? 'Materi Diunggah & Ditayangkan' : 'Materi Berhasil Disimpan',
+                publishedLive
+                  ? `Materi "${deckTitle}" (${slideCount} slide) berhasil dipublikasikan dan sedang ditayangkan real-time.`
+                  : `Materi "${deckTitle}" (${slideCount} slide) berhasil disimpan dan dipublikasikan ke daftar slide.`
+              );
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

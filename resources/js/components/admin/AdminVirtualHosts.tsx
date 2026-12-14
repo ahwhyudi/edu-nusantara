@@ -11,6 +11,7 @@ import type {
 import { canManageEventResources } from '../../shared/adminAuth';
 import { DEFAULT_DIALOGS, saveCharacterDialog } from '../../lib/firestoreService';
 import { VirtualHostsStage } from '../VirtualHosts';
+import { useFeedback } from '../ui/FeedbackProvider';
 
 interface AdminVirtualHostsProps {
   event: TrainingEvent | null;
@@ -51,6 +52,7 @@ export function AdminVirtualHosts({
   const [previewExpr, setPreviewExpr] = useState<HostExpression>('happy');
   const [previewText, setPreviewText] = useState(DEFAULT_DIALOGS[0].hostALine);
   const [previewSecondary, setPreviewSecondary] = useState(DEFAULT_DIALOGS[0].hostBLine);
+  const { notifySuccess, notifyError } = useFeedback();
   const [edits, setEdits] = useState<Record<string, { a: string; b: string }>>({});
   const [savingCue, setSavingCue] = useState<string | null>(null);
 
@@ -77,6 +79,15 @@ export function AdminVirtualHosts({
     setSavingCue(cue);
     try {
       await saveCharacterDialog(event.id, cue, vals.a, vals.b);
+      notifySuccess(
+        'Dialog Karakter Disimpan',
+        `Naskah dialog "${CUE_LABELS[cue]}" berhasil diperbarui.`
+      );
+    } catch (err) {
+      notifyError(
+        'Gagal Menyimpan Dialog',
+        err instanceof Error ? err.message : 'Tidak dapat menyimpan naskah dialog.'
+      );
     } finally {
       setSavingCue(null);
     }

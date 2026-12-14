@@ -27,6 +27,7 @@ import {
 import type { CodingGameConfig, GameResult, Participant } from '../shared/types';
 import { submitGameResultServer } from '../lib/firestoreService';
 import { audioEngine } from '../lib/audioEngine';
+import { useFeedback } from './ui/FeedbackProvider';
 
 interface CodingGameViewProps {
   eventId: string;
@@ -87,6 +88,7 @@ export function CodingGameView({
   onPreviewResultRecorded,
   onHostReaction,
 }: CodingGameViewProps) {
+  const { notifySuccess, notifyError } = useFeedback();
   const enabledIds = gameConfig?.enabledLevels ?? CODING_LEVELS.map((l) => l.id);
   const availableLevels = CODING_LEVELS.filter((l) => enabledIds.includes(l.id));
   const initialLevel =
@@ -306,6 +308,10 @@ export function CodingGameView({
                 stars: serverRes.stars,
                 points: serverRes.pointsAwarded,
               });
+              notifySuccess(
+                `Level ${level.number} Selesai!`,
+                `Poin +${serverRes.pointsAwarded} berhasil disimpan ke leaderboard.`
+              );
             } catch (err: unknown) {
               const errCode =
                 typeof err === 'object' && err !== null && 'code' in err
@@ -321,17 +327,23 @@ export function CodingGameView({
                   stars: simulation.stars,
                   points: 0,
                 });
+                notifySuccess(
+                  `Level ${level.number} Selesai!`,
+                  'Algoritma benar! Nilai level ini sudah tercatat sebelumnya.'
+                );
               } else {
+                const errDetail =
+                  err instanceof Error
+                    ? err.message
+                    : 'Gagal memvalidasi hasil Coding Game di server.';
                 audioEngine.playSfx('wrong');
                 onHostReaction?.(false);
                 setFeedback({
                   type: 'error',
                   title: 'Gagal Menyimpan Skor ke Server',
-                  detail:
-                    err instanceof Error
-                      ? err.message
-                      : 'Gagal memvalidasi hasil Coding Game di server.',
+                  detail: errDetail,
                 });
+                notifyError('Gagal Menyimpan Skor', errDetail);
               }
             } finally {
               setRunning(false);

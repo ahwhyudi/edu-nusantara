@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Eye,
@@ -30,9 +31,12 @@ import type {
 } from '../../shared/types';
 import { canResetLeaderboard } from '../../shared/adminAuth';
 import { CODING_LEVELS } from '../../shared/codingGameEngine';
+import { isAnswerMatch } from '../../shared/quizScoring';
 import { resolveActiveSlide } from '../../shared/presentationHelpers';
 import { pushSlideLive, resetEventLeaderboard, updateLiveSession } from '../../lib/firestoreService';
 import { apiFetch } from '../../lib/firebase';
+import { sanitizeMediaUrl } from '../../lib/urlSafety';
+import { useFeedback } from '../ui/FeedbackProvider';
 
 interface AdminLiveControlProps {
   event: TrainingEvent | null;
@@ -62,10 +66,80 @@ export function AdminLiveControl({
   onOpenPresenterMode,
 }: AdminLiveControlProps) {
   const canResetScores = canResetLeaderboard(adminRole, event?.ownerUid, currentUserUid);
-  const [selectedQuestionId, setSelectedQuestionId] = useState<string>(questions[0]?.id ?? '');
+  const storageKey = event?.id ? `nel_live_selected_q_${event.id}` : '';
+  const [selectedQuestionId, setSelectedQuestionId] = useState<string>(() => {
+    if (storageKey) {
+      try {
+        const saved = window.sessionStorage.getItem(storageKey);
+        if (saved && questions.some((q) => q.id === saved)) return saved;
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+    return session?.activeQuestionId || questions[0]?.id || '';
+  });
+  const { notifySuccess, notifyError, notifyInfo, confirm } = useFeedback();
   const [selectedLevelId, setSelectedLevelId] = useState<string>('level-1');
-  const [confirmReset, setConfirmReset] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!storageKey || !selectedQuestionId) return;
+    if (!questions.some((q) => q.id === selectedQuestionId)) return;
+    try {
+      window.sessionStorage.setItem(storageKey, selectedQuestionId);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, [storageKey, selectedQuestionId, questions]);
+
+  useEffect(() => {
+    if (questions.length === 0) {
+      if (selectedQuestionId) setSelectedQuestionId('');
+      return;
+    }
+    const stillExists = questions.some((q) => q.id === selectedQuestionId);
+    if (!stillExists) {
+      let savedId: string | null = null;
+      if (storageKey) {
+        try {
+          savedId = window.sessionStorage.getItem(storageKey);
+        } catch {
+          savedId = null;
+        }
+      }
+      const fallback =
+        (savedId && questions.find((q) => q.id === savedId)?.id) ||
+        (session?.activeQuestionId &&
+          questions.find((q) => q.id === session.activeQuestionId)?.id) ||
+        questions[0].id;
+      setSelectedQuestionId(fallback);
+    }
+  }, [questions, selectedQuestionId, session?.activeQuestionId, storageKey]);
+
+  const onlineCount = useMemo(
+    () => participants.filter((p) => p.isOnline).length,
+    [participants]
+  );
+  const { slide: currentSlide, index: activeSlideIndex } = resolveActiveSlide(
+    slides,
+    session?.activeSlideId,
+    session?.activeSlideIndex
+  );
+
+  const rawQuestionIndex = questions.findIndex((q) => q.id === selectedQuestionId);
+  const activeQuestionIndex = rawQuestionIndex >= 0 ? rawQuestionIndex : 0;
+  const activeQuestion = questions[activeQuestionIndex] ?? null;
+  const activeQuestionKey = activeQuestion ? questionKeys[activeQuestion.id] : undefined;
+
+  const { currentQuestionAnswers, correctCount } = useMemo(() => {
+    if (!activeQuestion) return { currentQuestionAnswers: [] as QuizAnswer[], correctCount: 0 };
+    const answers = quizAnswers.filter((a) => a.questionId === activeQuestion.id);
+    let correct = 0;
+    for (const a of answers) {
+      if (a.isCorrect) correct += 1;
+    }
+    return { currentQuestionAnswers: answers, correctCount: correct };
+  }, [activeQuestion, quizAnswers]);
 
   if (!event) {
     return (
@@ -75,24 +149,7 @@ export function AdminLiveControl({
     );
   }
 
-  const onlineCount = participants.filter((p) => p.isOnline).length;
-  const { slide: currentSlide, index: activeSlideIndex } = resolveActiveSlide(
-    slides,
-    session?.activeSlideId,
-    session?.activeSlideIndex
-  );
-
-  const activeQuestion =
-    questions.find((q) => q.id === (session?.activeQuestionId || selectedQuestionId)) ??
-    questions[0] ??
-    null;
-
-  const currentQuestionAnswers = activeQuestion
-    ? quizAnswers.filter((a) => a.questionId === activeQuestion.id)
-    : [];
-  const correctCount = currentQuestionAnswers.filter((a) => a.isCorrect).length;
-
-  const setMode = async (mode: SessionMode, extra: Partial<LiveSession> = {}) => {
+  const setMode = async (mode: SessionMode, extra: Partial<LiveSession> = {}, label?: string) => {
     setBusy(true);
     try {
       await updateLiveSession(event.id, {
@@ -101,6 +158,15 @@ export function AdminLiveControl({
         musicTrack: mode === 'waiting' ? 'opening' : mode,
         ...extra,
       });
+      notifySuccess(
+        label || 'Mode Live Diperbarui',
+        `Layar seluruh peserta disinkronkan ke mode ${mode === 'waiting' ? 'Menunggu' : mode}.`
+      );
+    } catch (err) {
+      notifyError(
+        'Gagal Mengubah Mode Live',
+        err instanceof Error ? err.message : 'Periksa koneksi internet Anda.'
+      );
     } finally {
       setBusy(false);
     }
@@ -109,14 +175,31 @@ export function AdminLiveControl({
   const handleGoSlide = async (idx: number) => {
     const target = slides[idx];
     if (!target) return;
-    await pushSlideLive(event.id, target, idx);
+    try {
+      await pushSlideLive(event.id, target, idx);
+      notifySuccess('Slide Ditayangkan', `Slide ${idx + 1}: "${target.title}" aktif di layar peserta.`);
+    } catch (err) {
+      notifyError(
+        'Gagal Menayangkan Slide',
+        err instanceof Error ? err.message : 'Tidak dapat menyinkronkan slide.'
+      );
+    }
+  };
+
+  const handleSelectQuestionIndex = (idx: number) => {
+    const target = questions[idx];
+    if (!target) return;
+    setSelectedQuestionId(target.id);
   };
 
   const handleStartQuiz = async () => {
-    const q = questions.find((item) => item.id === (selectedQuestionId || questions[0]?.id));
+    const q = activeQuestion;
     if (!q) return;
     const keyDoc = questionKeys[q.id];
-    if (!keyDoc) return;
+    if (!keyDoc) {
+      notifyError('Kunci Jawaban Tidak Ditemukan', 'Lengkapi kunci jawaban soal ini terlebih dahulu.');
+      return;
+    }
 
     setBusy(true);
     try {
@@ -153,6 +236,61 @@ export function AdminLiveControl({
         hostExpression: 'encouraging',
         hostDialogText: 'Perhatikan pertanyaannya dengan baik! Jawab cepat untuk bonus tambahan!',
       });
+      notifySuccess(
+        'Kuis Live Dimulai',
+        `Soal ${activeQuestionIndex + 1} dibuka selama ${q.durationSeconds} detik untuk seluruh peserta.`
+      );
+    } catch (err) {
+      notifyError(
+        'Gagal Memulai Kuis',
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat memulai kuis.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEndEvent = async () => {
+    const ok = await confirm({
+      tone: 'warning',
+      title: 'Akhiri Kegiatan Ini?',
+      message: 'Sesi akan beralih ke mode Penutupan dan menampilkan Leaderboard akhir kepada seluruh peserta.',
+      confirmLabel: 'Ya, Akhiri Kegiatan',
+      cancelLabel: 'Batal',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await updateLiveSession(event.id, {
+        mode: 'closing',
+        sessionStatus: 'ended',
+        leaderboardVisible: true,
+        leaderboardMode: 'final',
+        musicTrack: 'closing',
+      });
+      notifySuccess('Kegiatan Diakhiri', 'Layar peserta beralih ke penutupan & leaderboard akhir.');
+    } catch (err) {
+      notifyError('Gagal Mengakhiri Kegiatan', err instanceof Error ? err.message : 'Coba lagi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetLeaderboard = async () => {
+    const ok = await confirm({
+      tone: 'danger',
+      title: 'Reset Semua Skor Leaderboard?',
+      message: `Seluruh ${leaderboard.length} catatan poin kuis dan coding game pada kegiatan "${event.title}" akan dikembalikan ke 0 secara permanen.`,
+      confirmLabel: 'Ya, Reset Semua Skor',
+      cancelLabel: 'Batal',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await resetEventLeaderboard(event.id);
+      notifySuccess('Skor Berhasil Direset', 'Semua perolehan poin peserta telah dikosongkan.');
+    } catch (err) {
+      notifyError('Gagal Reset Skor', err instanceof Error ? err.message : 'Tidak dapat mereset skor.');
     } finally {
       setBusy(false);
     }
@@ -177,7 +315,10 @@ export function AdminLiveControl({
           <button
             type="button"
             disabled={busy}
-            onClick={() => updateLiveSession(event.id, { sessionStatus: 'live' })}
+            onClick={async () => {
+              await updateLiveSession(event.id, { sessionStatus: 'live' });
+              notifySuccess('Sesi Dilanjutkan', 'Status sesi live kini aktif.');
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
           >
             <Play className="w-3.5 h-3.5" />
@@ -186,7 +327,10 @@ export function AdminLiveControl({
           <button
             type="button"
             disabled={busy}
-            onClick={() => updateLiveSession(event.id, { sessionStatus: 'paused' })}
+            onClick={async () => {
+              await updateLiveSession(event.id, { sessionStatus: 'paused' });
+              notifyInfo('Sesi Dijeda', 'Peserta melihat pemberitahuan bahwa sesi sedang dijeda.');
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 text-amber-950 text-xs font-semibold hover:bg-amber-600"
           >
             <Pause className="w-3.5 h-3.5" />
@@ -195,15 +339,7 @@ export function AdminLiveControl({
           <button
             type="button"
             disabled={busy}
-            onClick={() =>
-              updateLiveSession(event.id, {
-                mode: 'closing',
-                sessionStatus: 'ended',
-                leaderboardVisible: true,
-                leaderboardMode: 'final',
-                musicTrack: 'closing',
-              })
-            }
+            onClick={() => void handleEndEvent()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
           >
             <Square className="w-3.5 h-3.5" />
@@ -312,29 +448,157 @@ export function AdminLiveControl({
 
         {/* Quiz Live Controls */}
         <div className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-          <h2 className="text-base font-bold text-slate-900">Kendali Kuis Real-Time</h2>
-          {questions.length === 0 ? (
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-slate-900">Kendali Kuis Real-Time</h2>
+            {activeQuestion && (
+              <span
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
+                  session?.mode === 'quiz' &&
+                  session?.activeQuestionId === activeQuestion.id &&
+                  session?.quizState === 'open'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : session?.activeQuestionId === activeQuestion.id &&
+                      session?.quizState === 'closed'
+                    ? 'bg-slate-200 text-slate-700'
+                    : 'bg-violet-50 text-violet-700'
+                }`}
+              >
+                {session?.mode === 'quiz' &&
+                session?.activeQuestionId === activeQuestion.id &&
+                session?.quizState === 'open'
+                  ? 'Sedang Tayang (Dibuka)'
+                  : session?.activeQuestionId === activeQuestion.id &&
+                    session?.quizState === 'closed'
+                  ? 'Soal Ditutup'
+                  : 'Siap Ditayangkan'}
+              </span>
+            )}
+          </div>
+
+          {!activeQuestion ? (
             <p className="text-xs text-slate-500">Belum ada soal kuis di kegiatan ini.</p>
           ) : (
             <>
-              <div>
-                <label htmlFor="live-q-select" className="block text-xs font-semibold text-slate-600 mb-1">
-                  Pilih Soal yang Akan Ditayangkan
-                </label>
-                <select
-                  id="live-q-select"
-                  value={selectedQuestionId || questions[0]?.id}
-                  onChange={(e) => setSelectedQuestionId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-                >
-                  {questions.map((q, idx) => (
-                    <option key={q.id} value={q.id}>
-                      Soal {idx + 1}: {q.prompt.slice(0, 70)}
-                    </option>
-                  ))}
-                </select>
+              {/* Detailed Question & Answers Card */}
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                  <span className="font-semibold text-slate-700">
+                    Soal {activeQuestionIndex + 1} / {questions.length} ·{' '}
+                    {activeQuestion.type === 'true_false'
+                      ? 'Benar / Salah'
+                      : activeQuestion.type === 'short_answer'
+                      ? 'Jawaban Singkat'
+                      : 'Pilihan Ganda'}
+                  </span>
+                  <span className="font-mono-nums">
+                    {activeQuestion.durationSeconds} dtk · {activeQuestion.basePoints}+
+                    {activeQuestion.maxSpeedBonus} poin
+                  </span>
+                </div>
+
+                <div className="text-sm font-bold text-slate-900 leading-snug">
+                  {activeQuestion.prompt}
+                </div>
+
+                {sanitizeMediaUrl(activeQuestion.imageUrl) && (
+                  <img
+                    src={sanitizeMediaUrl(activeQuestion.imageUrl)}
+                    alt="Ilustrasi soal aktif"
+                    referrerPolicy="no-referrer"
+                    className="w-full max-h-36 object-cover rounded-lg border border-slate-200"
+                  />
+                )}
+
+                {/* Answer Options + Correct Answer Marker */}
+                {activeQuestion.type === 'short_answer' ? (
+                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-300 flex items-center justify-between gap-2">
+                    <div className="text-xs">
+                      <span className="text-emerald-700 font-semibold block">
+                        Jawaban Benar (Jawaban Singkat · Tidak peka huruf besar/kecil):
+                      </span>
+                      <span className="text-sm font-bold text-emerald-950">
+                        {activeQuestionKey?.correctAnswer || '-'}
+                      </span>
+                    </div>
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(activeQuestion.type === 'true_false' && activeQuestion.options.length === 0
+                      ? ['Benar', 'Salah']
+                      : activeQuestion.options
+                    ).map((opt, idx) => {
+                      const letter = String.fromCharCode(65 + idx);
+                      const isCorrectOpt = Boolean(
+                        activeQuestionKey &&
+                          isAnswerMatch(activeQuestion.type, opt, activeQuestionKey.correctAnswer)
+                      );
+                      return (
+                        <div
+                          key={`${activeQuestion.id}-opt-${idx}`}
+                          className={`px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                            isCorrectOpt
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-semibold'
+                              : 'bg-white border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {activeQuestion.type === 'multiple_choice' && (
+                              <span
+                                className={`w-5 h-5 rounded font-mono-nums font-bold text-[11px] flex items-center justify-center shrink-0 ${
+                                  isCorrectOpt
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {letter}
+                              </span>
+                            )}
+                            <span className="truncate">{opt}</span>
+                          </div>
+                          {isCorrectOpt && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 shrink-0">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                              Benar
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {activeQuestionKey?.explanation && (
+                  <div className="text-[11px] text-slate-600 pt-1 border-t border-slate-200/80">
+                    <span className="font-semibold text-slate-700">Pembahasan: </span>
+                    {activeQuestionKey.explanation}
+                  </div>
+                )}
               </div>
 
+              {/* Next / Prev Question Navigation */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={activeQuestionIndex <= 0}
+                  onClick={() => handleSelectQuestionIndex(activeQuestionIndex - 1)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  Sebelumnya
+                </button>
+                <button
+                  type="button"
+                  disabled={activeQuestionIndex >= questions.length - 1}
+                  onClick={() => handleSelectQuestionIndex(activeQuestionIndex + 1)}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40"
+                >
+                  Soal Berikutnya (Next)
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Live Quiz Start / Close Controls */}
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -348,7 +612,10 @@ export function AdminLiveControl({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => updateLiveSession(event.id, { quizState: 'closed' })}
+                  onClick={async () => {
+                    await updateLiveSession(event.id, { quizState: 'closed' });
+                    notifyInfo('Soal Ditutup', 'Peserta kini melihat hasil dan pembahasan jawaban.');
+                  }}
                   className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   Tutup Soal
@@ -390,10 +657,14 @@ export function AdminLiveControl({
               type="button"
               disabled={busy}
               onClick={() =>
-                setMode('game', {
-                  activeGameLevelId: selectedLevelId,
-                  gameState: 'open',
-                })
+                void setMode(
+                  'game',
+                  {
+                    activeGameLevelId: selectedLevelId,
+                    gameState: 'open',
+                  },
+                  'Arena Coding Game Dibuka'
+                )
               }
               className="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 whitespace-nowrap"
             >
@@ -408,14 +679,15 @@ export function AdminLiveControl({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() =>
-                updateLiveSession(event.id, {
+              onClick={async () => {
+                await updateLiveSession(event.id, {
                   mode: 'leaderboard',
                   leaderboardVisible: true,
                   leaderboardMode: 'interim',
                   musicTrack: 'leaderboard',
-                })
-              }
+                });
+                notifySuccess('Leaderboard Ditampilkan', 'Peringkat sementara kini tampil di layar peserta.');
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-700 text-white text-xs font-semibold"
             >
               <Eye className="w-3.5 h-3.5" />
@@ -423,11 +695,12 @@ export function AdminLiveControl({
             </button>
             <button
               type="button"
-              onClick={() =>
-                updateLiveSession(event.id, {
+              onClick={async () => {
+                await updateLiveSession(event.id, {
                   leaderboardVisible: false,
-                })
-              }
+                });
+                notifyInfo('Leaderboard Disembunyikan', 'Panel leaderboard ditutup dari layar peserta.');
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
             >
               <EyeOff className="w-3.5 h-3.5" />
@@ -435,38 +708,34 @@ export function AdminLiveControl({
             </button>
             <button
               type="button"
-              onClick={() =>
-                updateLiveSession(event.id, {
-                  hideScoresTemporarily: !(session?.hideScoresTemporarily ?? false),
-                })
-              }
+              onClick={async () => {
+                const nextHidden = !(session?.hideScoresTemporarily ?? false);
+                await updateLiveSession(event.id, {
+                  hideScoresTemporarily: nextHidden,
+                });
+                notifyInfo(
+                  nextHidden ? 'Angka Skor Dirahasiakan' : 'Angka Skor Ditampilkan',
+                  nextHidden
+                    ? 'Nilai poin peserta sementara disembunyikan untuk ketegangan.'
+                    : 'Nilai poin peserta kini terlihat kembali.'
+                );
+              }}
               className="px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs font-semibold"
             >
               {session?.hideScoresTemporarily ? 'Tampilkan Angka Skor' : 'Rahasiakan Skor Sementara'}
             </button>
 
-            {canResetScores &&
-              (confirmReset ? (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await resetEventLeaderboard(event.id);
-                    setConfirmReset(false);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold"
-                >
-                  Konfirmasi Reset ({leaderboard.length} skor)
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-semibold hover:bg-rose-50"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Reset Skor
-                </button>
-              ))}
+            {canResetScores && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleResetLeaderboard()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset Skor
+              </button>
+            )}
           </div>
         </div>
       </div>

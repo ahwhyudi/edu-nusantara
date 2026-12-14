@@ -17,6 +17,7 @@ import {
 } from '../../lib/firestoreService';
 import { downloadParticipantTemplate, parseSpreadsheetFile } from '../../lib/exportUtils';
 import { normalizeParticipantRows } from '../../shared/participantParser';
+import { useFeedback } from '../ui/FeedbackProvider';
 
 interface AdminParticipantsProps {
   event: TrainingEvent | null;
@@ -47,8 +48,8 @@ export function AdminParticipants({
   const [groupName, setGroupName] = useState('');
   const [pin, setPin] = useState('');
 
+  const { notifySuccess, notifyError, notifyWarning, confirm } = useFeedback();
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
 
   const groups = useMemo(() => {
     const set = new Set<string>();
@@ -111,7 +112,7 @@ export function AdminParticipants({
   const handleSaveManual = async (e: React.FormEvent) => {
     e.preventDefault();
     if (fullName.trim().length < 2 || institution.trim().length < 1) {
-      setNotice('Nama lengkap dan instansi wajib diisi.');
+      notifyWarning('Data Belum Lengkap', 'Nama lengkap dan instansi peserta wajib diisi.');
       return;
     }
     setBusy(true);
@@ -125,7 +126,7 @@ export function AdminParticipants({
           province,
           groupName,
         });
-        setNotice(`Data peserta ${fullName} berhasil diperbarui.`);
+        notifySuccess('Data Peserta Diperbarui', `Data peserta "${fullName.trim()}" berhasil disimpan.`);
       } else {
         await addOrImportParticipants(event.id, [
           {
@@ -138,11 +139,14 @@ export function AdminParticipants({
             pin: pin.trim() || undefined,
           },
         ]);
-        setNotice(`Peserta ${fullName} berhasil ditambahkan.`);
+        notifySuccess('Peserta Ditambahkan', `Peserta "${fullName.trim()}" berhasil ditambahkan ke kegiatan.`);
       }
       setShowAdd(false);
-    } catch {
-      setNotice('Gagal menyimpan data peserta.');
+    } catch (err) {
+      notifyError(
+        'Gagal Menyimpan Peserta',
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat menyimpan data peserta.'
+      );
     } finally {
       setBusy(false);
     }
@@ -152,25 +156,51 @@ export function AdminParticipants({
     const file = e.target.files?.[0];
     if (!file) return;
     setBusy(true);
-    setNotice('');
     try {
       const rawRows = await parseSpreadsheetFile(file);
       const parsed = normalizeParticipantRows(rawRows);
       if (parsed.validRows.length === 0) {
-        setNotice('Tidak ada baris peserta valid ditemukan. Gunakan template Excel resmi.');
+        notifyWarning(
+          'Baris Peserta Kosong',
+          'Tidak ada baris peserta valid ditemukan. Gunakan template Excel resmi.'
+        );
         return;
       }
       const imported = await addOrImportParticipants(event.id, parsed.validRows);
-      setNotice(
-        `Berhasil mengimpor ${imported} peserta ke kegiatan "${event.title}"${
+      notifySuccess(
+        'Impor Peserta Berhasil',
+        `${imported} peserta berhasil diimpor ke "${event.title}"${
           parsed.skippedCount > 0 ? ` (${parsed.skippedCount} baris dilewati)` : ''
         }.`
       );
     } catch {
-      setNotice('Gagal membaca file Excel/CSV. Pastikan format berkas sesuai.');
+      notifyError(
+        'Gagal Membaca Berkas',
+        'Pastikan format berkas Excel (.xlsx/.xls) atau CSV sudah sesuai template.'
+      );
     } finally {
       setBusy(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDeleteParticipant = async (p: Participant) => {
+    const ok = await confirm({
+      tone: 'danger',
+      title: 'Hapus Peserta?',
+      message: `Peserta "${p.fullName}" (${p.participantCode}) akan dihapus dari daftar kegiatan ini.`,
+      confirmLabel: 'Ya, Hapus',
+      cancelLabel: 'Batal',
+    });
+    if (!ok) return;
+    try {
+      await deleteParticipantRecord(event.id, p.id);
+      notifySuccess('Peserta Dihapus', `Data "${p.fullName}" berhasil dihapus.`);
+    } catch (err) {
+      notifyError(
+        'Gagal Menghapus Peserta',
+        err instanceof Error ? err.message : 'Tidak dapat menghapus data peserta.'
+      );
     }
   };
 
@@ -188,7 +218,10 @@ export function AdminParticipants({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={downloadParticipantTemplate}
+            onClick={() => {
+              downloadParticipantTemplate();
+              notifySuccess('Template Diunduh', 'Template Excel daftar peserta siap diisi.');
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Download className="w-4 h-4" />
@@ -226,12 +259,6 @@ export function AdminParticipants({
           )}
         </div>
       </div>
-
-      {notice && (
-        <div className="p-3.5 rounded-xl bg-violet-50 border border-violet-200 text-xs font-medium text-violet-900">
-          {notice}
-        </div>
-      )}
 
       {showAdd && (
         <form
@@ -433,7 +460,7 @@ export function AdminParticipants({
                           </button>
                           <button
                             type="button"
-                            onClick={() => deleteParticipantRecord(event.id, p.id)}
+                            onClick={() => void handleDeleteParticipant(p)}
                             aria-label={`Hapus ${p.fullName}`}
                             className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
                           >

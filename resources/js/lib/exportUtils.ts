@@ -1,7 +1,3 @@
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-
 export interface ReportRow {
   peringkat: number;
   kodePeserta: string;
@@ -15,7 +11,8 @@ export interface ReportRow {
   totalPoin: number;
 }
 
-export function downloadParticipantTemplate(): void {
+export async function downloadParticipantTemplate(): Promise<void> {
+  const XLSX = await import('xlsx');
   const sampleRows = [
     {
       'ID Peserta': 'P001',
@@ -53,6 +50,7 @@ export function downloadParticipantTemplate(): void {
 }
 
 export async function parseSpreadsheetFile(file: File): Promise<Record<string, unknown>[]> {
+  const XLSX = await import('xlsx');
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array' });
   const firstSheetName = workbook.SheetNames[0];
@@ -61,7 +59,8 @@ export async function parseSpreadsheetFile(file: File): Promise<Record<string, u
   return XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
 }
 
-export function exportReportToExcel(eventTitle: string, rows: ReportRow[]): void {
+export async function exportReportToExcel(eventTitle: string, rows: ReportRow[]): Promise<void> {
+  const XLSX = await import('xlsx');
   const formatted = rows.map((r) => ({
     Peringkat: r.peringkat,
     'ID Peserta': r.kodePeserta,
@@ -126,7 +125,15 @@ export function exportReportToCsv(eventTitle: string, rows: ReportRow[]): void {
   URL.revokeObjectURL(url);
 }
 
-export function exportReportToPdf(eventTitle: string, eventDate: string, rows: ReportRow[]): void {
+export async function exportReportToPdf(
+  eventTitle: string,
+  eventDate: string,
+  rows: ReportRow[]
+): Promise<void> {
+  const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+  ]);
   const doc = new jsPDF({ orientation: 'landscape' });
   doc.setFontSize(16);
   doc.text(`Laporan Hasil Kegiatan: ${eventTitle}`, 14, 18);

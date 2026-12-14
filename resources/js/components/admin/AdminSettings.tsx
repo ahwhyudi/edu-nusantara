@@ -14,6 +14,7 @@ import {
   upsertAdminAccount,
 } from '../../lib/firestoreService';
 import { uploadBrandingLogoToStorage } from '../../lib/storageService';
+import { useFeedback } from '../ui/FeedbackProvider';
 
 interface AdminSettingsProps {
   settings: AppSettings;
@@ -31,8 +32,8 @@ export function AdminSettings({ settings, adminRole = null, currentUserUid }: Ad
   const [hostAName, setHostAName] = useState(settings.hostAName);
   const [hostBName, setHostBName] = useState(settings.hostBName);
   const [defaultTtsRate, setDefaultTtsRate] = useState(settings.defaultTtsRate ?? 1.0);
+  const { notifySuccess, notifyError, confirm } = useFeedback();
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
 
   // Super Admin & Admin RBAC Management
   const isSuperAdmin = canManageAdminRoles(adminRole);
@@ -63,7 +64,6 @@ export function AdminSettings({ settings, adminRole = null, currentUserUid }: Ad
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    setSaved(false);
     try {
       await saveAppSettings({
         appName,
@@ -74,7 +74,15 @@ export function AdminSettings({ settings, adminRole = null, currentUserUid }: Ad
         hostBName,
         defaultTtsRate,
       });
-      setSaved(true);
+      notifySuccess(
+        'Pengaturan Disimpan',
+        'Pengaturan aplikasi berhasil disimpan dan diterapkan secara global.'
+      );
+    } catch (err) {
+      notifyError(
+        'Gagal Menyimpan Pengaturan',
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat menyimpan pengaturan.'
+      );
     } finally {
       setSaving(false);
     }
@@ -84,7 +92,9 @@ export function AdminSettings({ settings, adminRole = null, currentUserUid }: Ad
     e.preventDefault();
     setAdminMsg(null);
     if (!newEmail.trim()) {
-      setAdminMsg({ type: 'err', text: 'Email akun administrator/pemateri wajib diisi.' });
+      const msg = 'Email akun administrator/pemateri wajib diisi.';
+      setAdminMsg({ type: 'err', text: msg });
+      notifyError('Email Wajib Diisi', msg);
       return;
     }
     setAdminSaving(true);
@@ -100,27 +110,42 @@ export function AdminSettings({ settings, adminRole = null, currentUserUid }: Ad
       setNewEmail('');
       setNewName('');
       setNewRole('admin');
-      setAdminMsg({ type: 'ok', text: 'Hak akses administrator berhasil disimpan ke database.' });
+      notifySuccess(
+        'Hak Akses Disimpan',
+        'Akun administrator/pemateri berhasil disimpan ke database.'
+      );
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan akun admin.';
       setAdminMsg({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal menyimpan akun admin.',
+        text: msg,
       });
+      notifyError('Gagal Menyimpan Akun', msg);
     } finally {
       setAdminSaving(false);
     }
   };
 
-  const handleRemoveAdmin = async (uid: string) => {
+  const handleRemoveAdmin = async (uid: string, label?: string) => {
+    const ok = await confirm({
+      tone: 'danger',
+      title: 'Cabut Akses Administrator?',
+      message: `Akun ${label || uid} tidak akan lagi dapat mengakses dashboard admin dan kendali live.`,
+      confirmLabel: 'Ya, Cabut Akses',
+      cancelLabel: 'Batal',
+    });
+    if (!ok) return;
     setAdminMsg(null);
     try {
       await removeAdminAccount(uid);
-      setAdminMsg({ type: 'ok', text: 'Akun admin berhasil dihapus.' });
+      notifySuccess('Akses Admin Dicabut', `Akun ${label || uid} berhasil dihapus dari daftar admin.`);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menghapus akun admin.';
       setAdminMsg({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal menghapus akun admin.',
+        text: msg,
       });
+      notifyError('Gagal Mencabut Akses', msg);
     }
   };
 
@@ -132,13 +157,6 @@ export function AdminSettings({ settings, adminRole = null, currentUserUid }: Ad
           Ubah nama aplikasi, slogan, logo, warna identitas, dan nama kedua karakter pemandu.
         </p>
       </div>
-
-      {saved && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" />
-          Pengaturan aplikasi berhasil disimpan dan diterapkan secara global.
-        </div>
-      )}
 
       <form
         onSubmit={handleSubmit}
@@ -304,7 +322,7 @@ export function AdminSettings({ settings, adminRole = null, currentUserUid }: Ad
                 Manajemen Akun Administrator & Role
               </h2>
               <p className="text-xs text-slate-600 mt-1">
-                Otorisasi admin dan pemateri diverifikasi melalui sesi pengguna di database Laravel.
+                Otorisasi admin dan pemateri diverifikasi melalui sesi pengguna di database aplikasi.
               </p>
             </div>
             {currentUserUid && (
@@ -358,7 +376,7 @@ export function AdminSettings({ settings, adminRole = null, currentUserUid }: Ad
                     {!isPrimary && (
                       <button
                         type="button"
-                        onClick={() => handleRemoveAdmin(adm.uid)}
+                        onClick={() => void handleRemoveAdmin(adm.uid, adm.email)}
                         aria-label={`Hapus akses admin ${adm.email}`}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50 self-start sm:self-center"
                       >

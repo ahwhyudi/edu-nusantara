@@ -27,7 +27,7 @@ import {
 } from '../shared/presentationHelpers';
 import type { ParsedParticipantRow } from '../shared/participantParser';
 import type { CommandBlock } from '../shared/codingGameEngine';
-import { apiFetch, getLaravelBootUser, type User } from './firebase';
+import { apiFetch, getCachedBootSettings, getLaravelBootUser, type User } from './firebase';
 
 export function makeSafeId(prefix = 'id'): string {
   const rand = Math.random().toString(36).slice(2, 9);
@@ -101,6 +101,8 @@ export const DEFAULT_AUDIO_SLOTS: Array<{ slot: AudioSlot; title: string }> = [
 // Shared Event Polling Hub (batches all subscribe* calls into 1 HTTP request)
 // ---------------------------------------------------------------------------
 interface RoomCachePayload {
+  unchanged?: boolean;
+  version?: number;
   participants?: Participant[];
   session?: LiveSession | null;
   slides?: PresentationSlide[];
@@ -122,6 +124,7 @@ interface EventHub {
   timer: ReturnType<typeof setInterval> | null;
   listeners: Set<(data: RoomCachePayload) => void>;
   lastData: RoomCachePayload | null;
+  version: number | null;
   participantId: string | null;
   inFlight: boolean;
 }
@@ -129,19 +132,47 @@ interface EventHub {
 const eventHubs = new Map<string, EventHub>();
 const adminEventListeners = new Set<(events: TrainingEvent[]) => void>();
 const appSettingsListeners = new Set<(settings: AppSettings) => void>();
+let lastAdminEventsVersion: number | null = null;
+let lastAdminEventsList: TrainingEvent[] | null = null;
+let visibilityBound = false;
 
-async function fetchHubData(eventId: string) {
+function ensureVisibilityListener() {
+  if (visibilityBound || typeof document === 'undefined') return;
+  visibilityBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      refreshAllActiveHubs(false);
+    }
+  });
+}
+
+async function fetchHubData(eventId: string, force = false) {
   const hub = eventHubs.get(eventId);
   if (!hub || hub.inFlight || hub.listeners.size === 0) return;
+  if (!force && typeof document !== 'undefined' && document.hidden) return;
   hub.inFlight = true;
   try {
     const isAdmin = Boolean(getLaravelBootUser());
+    const sinceParam =
+      !force && hub.version !== null ? `sinceVersion=${hub.version}` : '';
     let data: RoomCachePayload;
     if (isAdmin && !hub.participantId) {
-      data = await apiFetch<RoomCachePayload>(`/app-api/admin/events/${eventId}/bundle`);
+      const qs = sinceParam ? `?${sinceParam}` : '';
+      data = await apiFetch<RoomCachePayload>(`/app-api/admin/events/${eventId}/bundle${qs}`);
     } else {
-      const qs = hub.participantId ? `?participant_id=${encodeURIComponent(hub.participantId)}` : '';
+      const parts: string[] = [];
+      if (hub.participantId) {
+        parts.push(`participant_id=${encodeURIComponent(hub.participantId)}`);
+      }
+      if (sinceParam) parts.push(sinceParam);
+      const qs = parts.length > 0 ? `?${parts.join('&')}` : '';
       data = await apiFetch<RoomCachePayload>(`/app-api/events/${eventId}/room-state${qs}`);
+    }
+    if (typeof data.version === 'number') {
+      hub.version = data.version;
+    }
+    if (data.unchanged) {
+      return;
     }
     hub.lastData = data;
     hub.listeners.forEach((fn) => {
@@ -159,18 +190,37 @@ async function fetchHubData(eventId: string) {
 }
 
 function refreshEventHub(eventId: string) {
-  void fetchHubData(eventId);
+  const hub = eventHubs.get(eventId);
+  if (hub) hub.version = null;
+  void fetchHubData(eventId, true);
 }
 
-function refreshAllActiveHubs() {
-  eventHubs.forEach((_, eventId) => void fetchHubData(eventId));
+function refreshAllActiveHubs(force = true) {
+  eventHubs.forEach((hub, eventId) => {
+    if (force) hub.version = null;
+    void fetchHubData(eventId, force);
+  });
 }
 
-async function refreshAdminEventsList() {
+async function refreshAdminEventsList(force = false) {
   if (adminEventListeners.size === 0) return;
+  if (!force && typeof document !== 'undefined' && document.hidden) return;
   try {
-    const res = await apiFetch<{ events: TrainingEvent[] }>('/app-api/admin/events');
-    adminEventListeners.forEach((cb) => cb(res.events));
+    const qs =
+      !force && lastAdminEventsVersion !== null
+        ? `?sinceVersion=${lastAdminEventsVersion}`
+        : '';
+    const res = await apiFetch<{
+      unchanged?: boolean;
+      version?: number;
+      events?: TrainingEvent[];
+    }>(`/app-api/admin/events${qs}`);
+    if (typeof res.version === 'number') {
+      lastAdminEventsVersion = res.version;
+    }
+    if (res.unchanged || !res.events) return;
+    lastAdminEventsList = res.events;
+    adminEventListeners.forEach((cb) => cb(res.events!));
   } catch {
     // ignore
   }
@@ -181,19 +231,22 @@ function subscribeHub(
   participantId: string | null,
   cb: (data: RoomCachePayload) => void
 ): () => void {
+  ensureVisibilityListener();
   let hub = eventHubs.get(eventId);
   if (!hub) {
     hub = {
       timer: null,
       listeners: new Set(),
       lastData: null,
+      version: null,
       participantId,
       inFlight: false,
     };
     eventHubs.set(eventId, hub);
   }
-  if (participantId) {
+  if (participantId && hub.participantId !== participantId) {
     hub.participantId = participantId;
+    hub.version = null;
   }
   hub.listeners.add(cb);
 
@@ -201,8 +254,8 @@ function subscribeHub(
     cb(hub.lastData);
   }
   if (!hub.timer) {
-    void fetchHubData(eventId);
-    hub.timer = setInterval(() => void fetchHubData(eventId), 2000);
+    void fetchHubData(eventId, true);
+    hub.timer = setInterval(() => void fetchHubData(eventId, false), 2000);
   }
 
   return () => {
@@ -221,13 +274,14 @@ function subscribeHub(
 // ---------------------------------------------------------------------------
 export function subscribeAppSettings(cb: (settings: AppSettings) => void): () => void {
   appSettingsListeners.add(cb);
-  const boot = typeof window !== 'undefined' ? (window.__LARAVEL_BOOT__?.appSettings as Partial<AppSettings> | undefined) : undefined;
-  if (boot) {
-    cb({ ...DEFAULT_APP_SETTINGS, ...boot });
+  const cached = getCachedBootSettings() as Partial<AppSettings> | null;
+  if (cached) {
+    cb({ ...DEFAULT_APP_SETTINGS, ...cached });
+  } else {
+    apiFetch<{ settings: AppSettings }>('/app-api/settings')
+      .then((res) => cb({ ...DEFAULT_APP_SETTINGS, ...res.settings }))
+      .catch(() => cb(DEFAULT_APP_SETTINGS));
   }
-  apiFetch<{ settings: AppSettings }>('/app-api/settings')
-    .then((res) => cb({ ...DEFAULT_APP_SETTINGS, ...res.settings }))
-    .catch(() => cb(DEFAULT_APP_SETTINGS));
 
   return () => {
     appSettingsListeners.delete(cb);
@@ -315,20 +369,34 @@ export async function removeAdminAccount(uid: string): Promise<void> {
 // ---------------------------------------------------------------------------
 export function subscribeAdminEvents(cb: (events: TrainingEvent[]) => void): () => void {
   adminEventListeners.add(cb);
-  void refreshAdminEventsList();
-  const timer = setInterval(() => void refreshAdminEventsList(), 6000);
+  if (lastAdminEventsList) {
+    cb(lastAdminEventsList);
+  }
+  void refreshAdminEventsList(true);
+  const timer = setInterval(() => void refreshAdminEventsList(false), 10000);
   return () => {
     adminEventListeners.delete(cb);
     clearInterval(timer);
   };
 }
 
-export async function lookupEventByAccessCode(rawCode: string): Promise<TrainingEvent | null> {
+export async function lookupEventWithParticipantsByAccessCode(rawCode: string): Promise<{
+  event: TrainingEvent | null;
+  participants: Participant[];
+}> {
   const code = rawCode.trim().toUpperCase();
-  if (!code) return null;
-  const res = await apiFetch<{ event: TrainingEvent | null }>(
+  if (!code) return { event: null, participants: [] };
+  const res = await apiFetch<{ event: TrainingEvent | null; participants?: Participant[] }>(
     `/app-api/events/lookup?code=${encodeURIComponent(code)}`
   );
+  return {
+    event: res.event,
+    participants: res.participants ?? [],
+  };
+}
+
+export async function lookupEventByAccessCode(rawCode: string): Promise<TrainingEvent | null> {
+  const res = await lookupEventWithParticipantsByAccessCode(rawCode);
   return res.event;
 }
 
@@ -375,7 +443,7 @@ export async function createEvent(input: {
     method: 'POST',
     body: JSON.stringify({ status: 'active', ...input }),
   });
-  await refreshAdminEventsList();
+  await refreshAdminEventsList(true);
   return res.id;
 }
 
@@ -387,14 +455,14 @@ export async function updateEvent(
     method: 'PUT',
     body: JSON.stringify(patch),
   });
-  await refreshAdminEventsList();
+  await refreshAdminEventsList(true);
 }
 
 export async function duplicateEvent(source: TrainingEvent, _ownerUid: string): Promise<string> {
   const res = await apiFetch<{ id: string }>(`/app-api/admin/events/${source.id}/duplicate`, {
     method: 'POST',
   });
-  await refreshAdminEventsList();
+  await refreshAdminEventsList(true);
   return res.id;
 }
 
@@ -402,7 +470,7 @@ export async function deleteEvent(event: TrainingEvent): Promise<void> {
   await apiFetch(`/app-api/admin/events/${event.id}`, {
     method: 'DELETE',
   });
-  await refreshAdminEventsList();
+  await refreshAdminEventsList(true);
 }
 
 export async function ensureEventCodeIndexes(_events: TrainingEvent[]): Promise<void> {
@@ -439,7 +507,7 @@ export async function addOrImportParticipants(
     body: JSON.stringify({ rows }),
   });
   refreshEventHub(eventId);
-  await refreshAdminEventsList();
+  await refreshAdminEventsList(true);
   return res.imported;
 }
 
@@ -466,7 +534,7 @@ export async function deleteParticipantRecord(eventId: string, participantId: st
     method: 'DELETE',
   });
   refreshEventHub(eventId);
-  await refreshAdminEventsList();
+  await refreshAdminEventsList(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -937,7 +1005,7 @@ export async function seedSampleEventToFirestore(_ownerUid: string): Promise<str
   const res = await apiFetch<{ id: string }>('/app-api/admin/events/seed-sample', {
     method: 'POST',
   });
-  await refreshAdminEventsList();
+  await refreshAdminEventsList(true);
   return res.id;
 }
 

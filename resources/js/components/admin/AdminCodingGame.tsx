@@ -5,6 +5,7 @@ import type { AdminRole, CodingGameConfig, TrainingEvent } from '../../shared/ty
 import { canManageEventResources } from '../../shared/adminAuth';
 import { saveCodingGameConfig } from '../../lib/firestoreService';
 import { CodingGameView } from '../CodingGameView';
+import { useFeedback } from '../ui/FeedbackProvider';
 
 interface AdminCodingGameProps {
   event: TrainingEvent | null;
@@ -29,8 +30,8 @@ export function AdminCodingGame({
   const [efficiencyBonus, setEfficiencyBonus] = useState(
     gameConfig?.efficiencyBonus ?? 50
   );
+  const { notifySuccess, notifyError } = useFeedback();
   const [saving, setSaving] = useState(false);
-  const [savedNotice, setSavedNotice] = useState('');
 
   useEffect(() => {
     if (gameConfig) {
@@ -60,7 +61,6 @@ export function AdminCodingGame({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    setSavedNotice('');
     try {
       await saveCodingGameConfig({
         eventId: event.id,
@@ -68,7 +68,15 @@ export function AdminCodingGame({
         baseLevelPoints,
         efficiencyBonus,
       });
-      setSavedNotice('Pengaturan level dan nilai Coding Game berhasil disimpan.');
+      notifySuccess(
+        'Pengaturan Coding Game Disimpan',
+        'Daftar level aktif dan bobot nilai efisiensi berhasil disimpan.'
+      );
+    } catch (err) {
+      notifyError(
+        'Gagal Menyimpan Coding Game',
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat menyimpan pengaturan.'
+      );
     } finally {
       setSaving(false);
     }
@@ -82,13 +90,6 @@ export function AdminCodingGame({
           Pilih level tantangan blok perintah (1–5) dan atur bobot nilai efisiensi peserta.
         </p>
       </div>
-
-      {savedNotice && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" />
-          {savedNotice}
-        </div>
-      )}
 
       <form
         onSubmit={handleSave}

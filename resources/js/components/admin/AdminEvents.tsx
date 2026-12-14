@@ -8,6 +8,7 @@ import {
   duplicateEvent,
   updateEvent,
 } from '../../lib/firestoreService';
+import { useFeedback } from '../ui/FeedbackProvider';
 
 interface AdminEventsProps {
   ownerUid: string;
@@ -31,6 +32,8 @@ export function AdminEvents({
   selectedEventId,
   onSelectEvent,
 }: AdminEventsProps) {
+  const { notifySuccess, notifyError } = useFeedback();
+  const { confirm } = useFeedback();
   const canCreate = canCreateEvents(adminRole);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<TrainingEvent | null>(null);
@@ -42,7 +45,6 @@ export function AdminEvents({
   const [status, setStatus] = useState<EventStatus>('active');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const openCreate = () => {
     setEditing(null);
@@ -72,12 +74,16 @@ export function AdminEvents({
     e.preventDefault();
     setFormError('');
     if (title.trim().length < 3) {
-      setFormError('Nama kegiatan minimal 3 karakter.');
+      const msg = 'Nama kegiatan minimal 3 karakter.';
+      setFormError(msg);
+      notifyError('Data Belum Lengkap', msg);
       return;
     }
     const cleanCode = accessCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (cleanCode.length < 4) {
-      setFormError('Kode akses minimal 4 karakter huruf/angka.');
+      const msg = 'Kode akses minimal 4 karakter huruf/angka.';
+      setFormError(msg);
+      notifyError('Kode Akses Tidak Valid', msg);
       return;
     }
 
@@ -91,6 +97,7 @@ export function AdminEvents({
           status,
           requirePin,
         });
+        notifySuccess('Kegiatan Diperbarui', `Detail kegiatan "${title.trim()}" berhasil disimpan.`);
       } else {
         const newId = await createEvent({
           title,
@@ -101,12 +108,48 @@ export function AdminEvents({
           ownerUid,
         });
         onSelectEvent(newId);
+        notifySuccess('Kegiatan Baru Dibuat', `Kegiatan "${title.trim()}" dengan kode ${cleanCode} siap digunakan.`);
       }
       setShowForm(false);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Gagal menyimpan kegiatan.');
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan kegiatan.';
+      setFormError(msg);
+      notifyError('Gagal Menyimpan Kegiatan', msg);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDuplicate = async (evt: TrainingEvent) => {
+    try {
+      const newId = await duplicateEvent(evt, ownerUid);
+      onSelectEvent(newId);
+      notifySuccess('Kegiatan Diduplikasi', `Salinan kegiatan "${evt.title}" berhasil dibuat.`);
+    } catch (err) {
+      notifyError(
+        'Gagal Menduplikasi',
+        err instanceof Error ? err.message : 'Tidak dapat menduplikasi kegiatan.'
+      );
+    }
+  };
+
+  const handleDelete = async (evt: TrainingEvent) => {
+    const ok = await confirm({
+      tone: 'danger',
+      title: 'Hapus Kegiatan Ini?',
+      message: `Kegiatan "${evt.title}" beserta peserta, materi, kuis, dan riwayat skornya akan dihapus permanen.`,
+      confirmLabel: 'Ya, Hapus Kegiatan',
+      cancelLabel: 'Batal',
+    });
+    if (!ok) return;
+    try {
+      await deleteEvent(evt);
+      notifySuccess('Kegiatan Dihapus', `Kegiatan "${evt.title}" telah dihapus dari sistem.`);
+    } catch (err) {
+      notifyError(
+        'Gagal Menghapus',
+        err instanceof Error ? err.message : 'Tidak dapat menghapus kegiatan.'
+      );
     }
   };
 
@@ -309,35 +352,23 @@ export function AdminEvents({
                   {canCreate && (
                     <button
                       type="button"
-                      onClick={() => duplicateEvent(evt, ownerUid)}
+                      onClick={() => void handleDuplicate(evt)}
                       aria-label={`Duplikasi kegiatan ${evt.title}`}
                       className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
                     >
                       <Copy className="w-4 h-4" />
                     </button>
                   )}
-                  {canEditOrDeleteEvent(adminRole, evt.ownerUid, ownerUid) &&
-                    (confirmDeleteId === evt.id ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          deleteEvent(evt);
-                          setConfirmDeleteId(null);
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold"
-                      >
-                        Konfirmasi Hapus
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(evt.id)}
-                        aria-label={`Hapus kegiatan ${evt.title}`}
-                        className="p-2 rounded-lg border border-slate-200 text-rose-600 hover:bg-rose-50"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    ))}
+                  {canEditOrDeleteEvent(adminRole, evt.ownerUid, ownerUid) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(evt)}
+                      aria-label={`Hapus kegiatan ${evt.title}`}
+                      className="p-2 rounded-lg border border-slate-200 text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

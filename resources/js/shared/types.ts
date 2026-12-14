@@ -259,6 +259,8 @@ export interface QuizAnswer {
   responseMs: number;
   verificationSig: string;
   submittedAt?: unknown;
+  correctAnswer?: string;
+  explanation?: string;
 }
 
 export interface CodingGameConfig {
