@@ -44,23 +44,17 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'staff'])->group(fun
     // Events
     Route::post('/events', [EventController::class, 'store'])->name('events.store');
     Route::put('/events/{event}', [EventController::class, 'update'])->name('events.update');
-    Route::post('/events/{event}/duplicate', [EventController::class, 'duplicate'])->name('events.duplicate');
     Route::delete('/events/{event}', [EventController::class, 'destroy'])->name('events.destroy');
 
     // Participants
     Route::post('/events/{event}/participants', [AdminParticipantController::class, 'store'])->name('participants.store');
-    Route::put('/events/{event}/participants/{participant}', [AdminParticipantController::class, 'update'])->name('participants.update');
     Route::post('/events/{event}/participants/import', [AdminParticipantController::class, 'importCsv'])->name('participants.import');
-    Route::get('/events/{event}/participants/template', [AdminParticipantController::class, 'downloadTemplate'])->name('participants.template');
     Route::delete('/events/{event}/participants/{participant}', [AdminParticipantController::class, 'destroy'])->name('participants.destroy');
 
     // Presentations & Presenter Mode
     Route::post('/events/{event}/decks', [PresentationController::class, 'uploadDeck'])->name('decks.upload');
     Route::delete('/events/{event}/decks/{deck}', [PresentationController::class, 'destroyDeck'])->name('decks.destroy');
     Route::post('/events/{event}/slides', [PresentationController::class, 'storeSlide'])->name('slides.store');
-    Route::put('/events/{event}/slides/{slide}', [PresentationController::class, 'updateSlide'])->name('slides.update');
-    Route::post('/events/{event}/slides/{slide}/duplicate', [PresentationController::class, 'duplicateSlide'])->name('slides.duplicate');
-    Route::post('/events/{event}/slides/{slide}/reorder', [PresentationController::class, 'reorderSlide'])->name('slides.reorder');
     Route::delete('/events/{event}/slides/{slide}', [PresentationController::class, 'destroySlide'])->name('slides.destroy');
     Route::get('/events/{event}/presenter', [PresentationController::class, 'presenterMode'])->name('presenter');
 

@@ -35,7 +35,7 @@ class DatabaseSeeder extends Seeder
             [
                 'app_name' => 'NusantaraEdu Live',
                 'tagline' => 'Platform Pelatihan Guru Interaktif & Gamifikasi Real-Time',
-                'logo_path' => null,
+                'logo_url' => null,
                 'primary_color' => '#6D28D9',
                 'host_a_name' => 'Kak Raka',
                 'host_b_name' => 'Bu Nadia',

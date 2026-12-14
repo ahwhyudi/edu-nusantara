@@ -1,58 +1,66 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# NusantaraEdu Live — Versi Laravel 11 Lokal
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Aplikasi pelatihan interaktif & gamifikasi berbasis **Laravel 11** (Eloquent, Blade, Controller, Migration, Seeder, Route, & Local Storage) yang dapat dijalankan sepenuhnya di komputer lokal (Laragon, XAMPP, Herd, atau PHP CLI + SQLite/MySQL) tanpa bergantung pada Firebase atau layanan cloud eksternal.
 
-## About Laravel
+## Struktur Lengkap Laravel (`laravel/`)
+- **Migrations (`database/migrations/`)**: `users`, `sessions`, `app_settings`, `training_events`, `participants`, `participant_sessions`, `live_sessions`, `presentation_decks`, `presentation_slides`, `quizzes`, `quiz_questions`, `quiz_answers`, `coding_game_configs`, `game_results`, `leaderboard_entries`, `audio_assets`, `character_dialogs`, `activity_reports`.
+- **Seeder (`database/seeders/DatabaseSeeder.php`)**: Akun Super Admin bawaan, pengaturan global, dan ruang demo `DEMO26` lengkap (8 peserta, 4 slide, 2 soal kuis, 5 level Coding Game, dialog host, audio slot, leaderboard).
+- **Models (`app/Models/`)**: 17 model Eloquent lengkap dengan relasi dan tipe casting.
+- **Services (`app/Services/`)**:
+  - `QuizScoringService.php` — Verifikasi jawaban & rumus bonus kecepatan (`linear`, `tiered`, `exponential`) di server.
+  - `CodingGameEngineService.php` — Eksekutor 5 level Coding Game & blok `LOOP` di server.
+  - `PresentationProcessorService.php` — Simpan file `.pptx`/`.pdf` ke penyimpanan lokal (`storage/app/public`) dan ekstrak slide PPTX XML menjadi SVG otomatis.
+- **Controllers (`app/Http/Controllers/`)**: `PortalController`, `ParticipantController`, `Auth/AdminAuthController`, dan 7 controller panel admin (`Admin/*`).
+- **Blade Views (`resources/views/`)**: Portal utama, halaman gabung & pilih peserta, panggung peserta real-time (Presentasi, Kuis, Coding Game interaktif, Leaderboard, Host Virtual + Web Speech TTS + Web Audio), Layar Proyektor, Mode Pemateri, serta Dashboard Admin lengkap.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Cara Menjalankan di Komputer Lokal
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+### Prasyarat
+- PHP **>= 8.2** (aktifkan ekstensi `pdo_sqlite` atau `pdo_mysql`, `zip`, `mbstring`, `fileinfo`)
+- **Composer**
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
-
+### Langkah Instalasi Cepat (SQLite Bawaan — Tanpa Setup MySQL)
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+cd laravel
+cp .env.example .env
+composer install
+php artisan key:generate
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+Buat file database SQLite kosong:
+- **macOS / Linux / Git Bash**:
+  ```bash
+  touch database/database.sqlite
+  ```
+- **Windows PowerShell**:
+  ```powershell
+  New-Item -ItemType File -Path database\database.sqlite -Force
+  ```
 
-## Contributing
+Lalu jalankan migrasi, seeder, symlink storage, dan server lokal:
+```bash
+php artisan migrate --seed
+php artisan storage:link
+php artisan serve
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Buka browser ke `http://127.0.0.1:8000`.
 
-## Code of Conduct
+### Menggunakan MySQL (XAMPP / Laragon)
+1. Buat database bernama `nusantaraedu_live` di phpMyAdmin / HeidiSQL.
+2. Ubah `.env`:
+   ```env
+   DB_CONNECTION=mysql
+   DB_HOST=127.0.0.1
+   DB_PORT=3306
+   DB_DATABASE=nusantaraedu_live
+   DB_USERNAME=root
+   DB_PASSWORD=
+   ```
+3. Jalankan `php artisan migrate --seed && php artisan storage:link && php artisan serve`.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
-
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## Akun & Kode Demo Bawaan
+- **Login Admin / Pemateri** (`/admin/login`):
+  - Email: `albarokahdesign13@gmail.com`
+  - Kata Sandi: `Nusantara2026!`
+- **Kode Kegiatan Demo Peserta** (`/join`): `DEMO26`

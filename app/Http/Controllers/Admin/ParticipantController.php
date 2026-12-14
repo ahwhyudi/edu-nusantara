@@ -106,57 +106,6 @@ class ParticipantController extends Controller
         return back()->with('status', "Berhasil mengimpor {$imported} data peserta.");
     }
 
-    public function update(Request $request, TrainingEvent $event, Participant $participant): RedirectResponse
-    {
-        abort_unless((int) $participant->event_id === (int) $event->id, 404);
-
-        $data = $request->validate([
-            'participant_code' => ['required', 'string', 'max:40'],
-            'full_name' => ['required', 'string', 'max:120'],
-            'institution' => ['required', 'string', 'max:140'],
-            'city' => ['nullable', 'string', 'max:80'],
-            'province' => ['nullable', 'string', 'max:80'],
-            'group_name' => ['nullable', 'string', 'max:60'],
-            'pin' => ['nullable', 'string', 'max:20'],
-        ]);
-
-        $payload = [
-            'participant_code' => strtoupper($data['participant_code']),
-            'full_name' => $data['full_name'],
-            'institution' => $data['institution'],
-            'city' => $data['city'] ?? null,
-            'province' => $data['province'] ?? null,
-            'group_name' => $data['group_name'] ?? null,
-        ];
-
-        $pin = trim((string) ($data['pin'] ?? ''));
-        if ($pin !== '') {
-            $payload['has_pin'] = true;
-            $payload['pin_hash'] = Hash::make($pin);
-        }
-
-        $participant->update($payload);
-
-        return back()->with('status', "Data peserta \"{$participant->full_name}\" berhasil diperbarui.");
-    }
-
-    public function downloadTemplate(TrainingEvent $event)
-    {
-        $filename = 'template-peserta-'.$event->access_code.'.csv';
-
-        return response()->streamDownload(function () {
-            $out = fopen('php://output', 'w');
-            if ($out === false) {
-                return;
-            }
-            fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['kode_peserta', 'nama_lengkap', 'instansi', 'kota', 'provinsi', 'kelompok', 'pin']);
-            fputcsv($out, ['P001', 'Budi Santoso, S.Pd.', 'SMPN 1 Bandung', 'Bandung', 'Jawa Barat', 'Kelompok A', '1234']);
-            fputcsv($out, ['P002', 'Siti Aminah, M.Pd.', 'SDN 3 Surabaya', 'Surabaya', 'Jawa Timur', 'Kelompok B', '5678']);
-            fclose($out);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
-    }
-
     public function destroy(TrainingEvent $event, Participant $participant): RedirectResponse
     {
         abort_unless((int) $participant->event_id === (int) $event->id, 404);
