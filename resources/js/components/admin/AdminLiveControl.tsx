@@ -43,6 +43,7 @@ import {
   updateQuizSet,
 } from '../../lib/firestoreService';
 import { apiFetch } from '../../lib/firebase';
+import { sanitizeMediaUrl } from '../../lib/urlSafety';
 import { useFeedback } from '../ui/FeedbackProvider';
 
 interface AdminLiveControlProps {
@@ -132,6 +133,11 @@ export function AdminLiveControl({
     session?.activeSlideId,
     session?.activeSlideIndex
   );
+  const [slideImgFailed, setSlideImgFailed] = useState(false);
+
+  useEffect(() => {
+    setSlideImgFailed(false);
+  }, [currentSlide?.id, currentSlide?.imageUrl, currentSlide?.thumbnailUrl]);
 
   const quizProgressStats = useMemo(() => {
     const qIds = new Set(quizQuestions.map((q) => q.id));
@@ -153,6 +159,16 @@ export function AdminLiveControl({
       perQuestion,
     };
   }, [quizQuestions, quizAnswers]);
+
+  const leaderboardStats = useMemo(() => {
+    const sorted = [...leaderboard].sort(
+      (a, b) => b.totalPoints - a.totalPoints || b.speedBonusTotal - a.speedBonusTotal
+    );
+    return {
+      count: sorted.length,
+      leader: sorted[0] ?? null,
+    };
+  }, [leaderboard]);
 
   if (!event) {
     return (
@@ -477,6 +493,103 @@ export function AdminLiveControl({
     }
   };
 
+  const handleShowLeaderboard = async () => {
+    const nextMode = session?.leaderboardMode ?? 'interim';
+    setBusy(true);
+    try {
+      await updateLiveSession(event.id, {
+        mode: 'leaderboard',
+        sessionStatus: 'live',
+        leaderboardVisible: true,
+        leaderboardMode: nextMode,
+        musicTrack: 'leaderboard',
+      });
+      notifySuccess(
+        'Leaderboard Ditampilkan',
+        nextMode === 'final'
+          ? 'Podium peringkat akhir kini tayang di layar seluruh peserta.'
+          : 'Peringkat sementara kini tayang di layar seluruh peserta.'
+      );
+    } catch (err) {
+      notifyError(
+        'Gagal Menampilkan Leaderboard',
+        err instanceof Error ? err.message : 'Periksa koneksi internet Anda.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleHideLeaderboard = async () => {
+    setBusy(true);
+    try {
+      await updateLiveSession(event.id, {
+        leaderboardVisible: false,
+        ...(session?.mode === 'leaderboard'
+          ? { mode: 'waiting' as SessionMode, musicTrack: 'opening' }
+          : {}),
+      });
+      notifyInfo(
+        'Leaderboard Disembunyikan',
+        session?.mode === 'leaderboard'
+          ? 'Layar peserta dikembalikan ke mode Menunggu dan panel leaderboard ditutup.'
+          : 'Panel leaderboard ditutup dari layar peserta.'
+      );
+    } catch (err) {
+      notifyError(
+        'Gagal Menyembunyikan Leaderboard',
+        err instanceof Error ? err.message : 'Coba lagi.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChangeLeaderboardMode = async (nextMode: 'interim' | 'final') => {
+    if ((session?.leaderboardMode ?? 'interim') === nextMode) return;
+    setBusy(true);
+    try {
+      await updateLiveSession(event.id, {
+        leaderboardMode: nextMode,
+      });
+      notifyInfo(
+        nextMode === 'final' ? 'Mode: Podium Akhir' : 'Mode: Peringkat Sementara',
+        nextMode === 'final'
+          ? 'Judul leaderboard diubah ke Peringkat Akhir Pelatihan.'
+          : 'Judul leaderboard diubah ke Live Leaderboard Sementara.'
+      );
+    } catch (err) {
+      notifyError(
+        'Gagal Mengubah Mode Leaderboard',
+        err instanceof Error ? err.message : 'Coba lagi.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleHideScores = async (nextHidden: boolean) => {
+    setBusy(true);
+    try {
+      await updateLiveSession(event.id, {
+        hideScoresTemporarily: nextHidden,
+      });
+      notifyInfo(
+        nextHidden ? 'Angka Skor Dirahasiakan' : 'Angka Skor Ditampilkan',
+        nextHidden
+          ? 'Nilai poin peserta sementara disembunyikan untuk menjaga kejutan juara.'
+          : 'Nilai poin peserta kini terlihat kembali di leaderboard.'
+      );
+    } catch (err) {
+      notifyError(
+        'Gagal Mengubah Visibilitas Skor',
+        err instanceof Error ? err.message : 'Coba lagi.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const quizStatusBadge = (() => {
     if (session?.mode === 'quiz' && session?.quizState === 'open') {
       return { label: 'Sedang Berjalan', cls: 'bg-emerald-100 text-emerald-800' };
@@ -492,6 +605,25 @@ export function AdminLiveControl({
 
   const isQuizOpen = session?.quizState === 'open';
   const isQuizPaused = session?.quizState === 'paused';
+
+  const isLeaderboardFullscreen = session?.mode === 'leaderboard';
+  const isLeaderboardVisible = Boolean(isLeaderboardFullscreen || session?.leaderboardVisible);
+  const currentLeaderboardMode: 'interim' | 'final' = session?.leaderboardMode ?? 'interim';
+  const scoresTemporarilyHidden = Boolean(session?.hideScoresTemporarily);
+
+  const isPresentationLive = session?.mode === 'presentation';
+  const safeSlidePreviewUrl = sanitizeMediaUrl(
+    currentSlide?.thumbnailUrl || currentSlide?.imageUrl
+  );
+  const slideBgHex = (currentSlide?.bgColor || '#FFFFFF').toLowerCase();
+  const isSlideDarkBg =
+    slideBgHex.startsWith('#1') ||
+    slideBgHex.startsWith('#0') ||
+    slideBgHex.startsWith('#2') ||
+    slideBgHex.startsWith('#3');
+  const slidePreviewTextColor =
+    currentSlide?.textColor || (isSlideDarkBg ? '#FFFFFF' : '#0F172A');
+  const slidePreviewSubColor = isSlideDarkBg ? '#CBD5E1' : '#475569';
 
   return (
     <div className="space-y-6">
@@ -586,13 +718,25 @@ export function AdminLiveControl({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Presentation Live Controls */}
         <div className="lg:col-span-6 min-w-0 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-slate-900">Kendali Presentasi</h2>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-slate-900">Kendali Presentasi</h2>
+              {slides.length > 0 && (
+                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                  Slide <strong className="text-slate-900">{activeSlideIndex + 1}</strong> dari{' '}
+                  <strong className="text-slate-900">{slides.length}</strong>
+                  {' · '}
+                  <span className={isPresentationLive ? 'text-emerald-700 font-semibold' : 'text-slate-500'}>
+                    {isPresentationLive ? 'Sedang Tayang ke Peserta' : 'Siap Tayang'}
+                  </span>
+                </p>
+              )}
+            </div>
             {onOpenPresenterMode && (
               <button
                 type="button"
                 onClick={onOpenPresenterMode}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-50 border border-violet-200 text-xs font-semibold text-violet-700 hover:bg-violet-100 shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-50 border border-violet-200 text-xs font-semibold text-violet-700 hover:bg-violet-100 shrink-0 whitespace-nowrap"
               >
                 <MonitorPlay className="w-3.5 h-3.5" />
                 Mode Pemateri
@@ -603,12 +747,97 @@ export function AdminLiveControl({
             <p className="text-xs text-slate-500">Belum ada slide presentasi di kegiatan ini.</p>
           ) : (
             <>
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-xs text-slate-500">
-                  Slide Aktif ({activeSlideIndex + 1}/{slides.length})
+              {/* Active Slide Page Preview */}
+              <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                <div className="relative aspect-video w-full overflow-hidden">
+                  {currentSlide?.renderMode === 'image_slide' &&
+                  safeSlidePreviewUrl &&
+                  !slideImgFailed ? (
+                    <img
+                      src={safeSlidePreviewUrl}
+                      alt={currentSlide.title}
+                      referrerPolicy="no-referrer"
+                      onError={() => setSlideImgFailed(true)}
+                      className="w-full h-full object-contain bg-white select-none"
+                    />
+                  ) : (
+                    <div
+                      className="w-full h-full pt-10 px-4 pb-4 sm:pt-11 sm:px-5 sm:pb-5 flex flex-col justify-between overflow-hidden"
+                      style={{
+                        backgroundColor: currentSlide?.bgColor || '#FFFFFF',
+                        color: slidePreviewTextColor,
+                      }}
+                    >
+                      <div className="flex items-start justify-between gap-3 min-w-0">
+                        <div className="min-w-0 space-y-1">
+                          {currentSlide?.moduleTitle && (
+                            <div
+                              className="text-[10px] font-semibold truncate opacity-80"
+                              style={{ color: slidePreviewSubColor }}
+                            >
+                              {currentSlide.moduleTitle}
+                            </div>
+                          )}
+                          <div className="text-sm sm:text-base font-bold leading-snug line-clamp-2 break-words">
+                            {currentSlide?.title}
+                          </div>
+                        </div>
+                        {safeSlidePreviewUrl && !slideImgFailed && (
+                          <img
+                            src={safeSlidePreviewUrl}
+                            alt={currentSlide?.title || 'Slide'}
+                            referrerPolicy="no-referrer"
+                            onError={() => setSlideImgFailed(true)}
+                            className="w-20 sm:w-24 aspect-video object-cover rounded-lg border border-black/10 shrink-0"
+                          />
+                        )}
+                      </div>
+
+                      <div
+                        className="text-xs leading-relaxed line-clamp-3 break-words"
+                        style={{ color: slidePreviewSubColor }}
+                      >
+                        {currentSlide?.subtitle ||
+                          currentSlide?.bodyText ||
+                          'Halaman slide presentasi aktif.'}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Active Slide Page Number Overlay */}
+                  <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-slate-900/85 text-white text-[11px] font-semibold tabular-nums shadow-sm pointer-events-none">
+                    Halaman {activeSlideIndex + 1} / {slides.length}
+                  </div>
+                  {isPresentationLive && (
+                    <div className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-lg bg-emerald-600/95 text-white text-[11px] font-semibold shadow-sm pointer-events-none">
+                      Tayang Live
+                    </div>
+                  )}
                 </div>
-                <div className="text-sm font-bold text-slate-900 mt-0.5 break-words">
-                  {currentSlide?.title}
+
+                {/* Active Slide Title & Quick Jump */}
+                <div className="p-3 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-medium text-slate-500 tabular-nums">
+                      Slide Aktif #{activeSlideIndex + 1}
+                      {currentSlide?.moduleTitle ? ` · ${currentSlide.moduleTitle}` : ''}
+                    </div>
+                    <div className="text-sm font-bold text-slate-900 truncate">
+                      {currentSlide?.title}
+                    </div>
+                  </div>
+                  <select
+                    aria-label="Pilih halaman slide yang ditayangkan"
+                    value={activeSlideIndex}
+                    onChange={(e) => void handleGoSlide(Number(e.target.value))}
+                    className="sm:max-w-[200px] w-full sm:w-auto px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700"
+                  >
+                    {slides.map((s, idx) => (
+                      <option key={s.id} value={idx}>
+                        Slide {idx + 1}: {s.title}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -617,7 +846,7 @@ export function AdminLiveControl({
                   type="button"
                   disabled={activeSlideIndex <= 0}
                   onClick={() => handleGoSlide(activeSlideIndex - 1)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
                 >
                   <ChevronLeft className="w-4 h-4 shrink-0" />
                   Slide Sebelumnya
@@ -625,7 +854,7 @@ export function AdminLiveControl({
                 <button
                   type="button"
                   onClick={() => handleGoSlide(activeSlideIndex)}
-                  className="w-full px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
+                  className="w-full px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 whitespace-nowrap"
                 >
                   Tayangkan
                 </button>
@@ -633,7 +862,7 @@ export function AdminLiveControl({
                   type="button"
                   disabled={activeSlideIndex >= slides.length - 1}
                   onClick={() => handleGoSlide(activeSlideIndex + 1)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
                 >
                   Slide Berikutnya
                   <ChevronRight className="w-4 h-4 shrink-0" />
@@ -954,68 +1183,154 @@ export function AdminLiveControl({
 
         {/* Leaderboard Controls */}
         <div className="lg:col-span-6 min-w-0 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
-          <h2 className="text-base font-bold text-slate-900">Kendali Live Leaderboard</h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={async () => {
-                await updateLiveSession(event.id, {
-                  mode: 'leaderboard',
-                  leaderboardVisible: true,
-                  leaderboardMode: 'interim',
-                  musicTrack: 'leaderboard',
-                });
-                notifySuccess('Leaderboard Ditampilkan', 'Peringkat sementara kini tampil di layar peserta.');
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-700 text-white text-xs font-semibold"
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-slate-900">Kendali Live Leaderboard</h2>
+              <p className="text-xs text-slate-500 mt-0.5 tabular-nums truncate">
+                {leaderboardStats.count} peserta tercatat
+                {leaderboardStats.leader
+                  ? ` · Peringkat 1: ${leaderboardStats.leader.fullName} (${leaderboardStats.leader.totalPoints} poin)`
+                  : ' · Belum ada poin masuk'}
+              </p>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 whitespace-nowrap ${
+                isLeaderboardFullscreen
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : isLeaderboardVisible
+                    ? 'bg-violet-50 text-violet-700'
+                    : 'bg-slate-100 text-slate-600'
+              }`}
             >
-              <Eye className="w-3.5 h-3.5" />
-              Tampilkan Leaderboard
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                await updateLiveSession(event.id, {
-                  leaderboardVisible: false,
-                });
-                notifyInfo('Leaderboard Disembunyikan', 'Panel leaderboard ditutup dari layar peserta.');
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
-            >
-              <EyeOff className="w-3.5 h-3.5" />
-              Sembunyikan
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const nextHidden = !(session?.hideScoresTemporarily ?? false);
-                await updateLiveSession(event.id, {
-                  hideScoresTemporarily: nextHidden,
-                });
-                notifyInfo(
-                  nextHidden ? 'Angka Skor Dirahasiakan' : 'Angka Skor Ditampilkan',
-                  nextHidden
-                    ? 'Nilai poin peserta sementara disembunyikan untuk ketegangan.'
-                    : 'Nilai poin peserta kini terlihat kembali.'
-                );
-              }}
-              className="px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs font-semibold"
-            >
-              {session?.hideScoresTemporarily ? 'Tampilkan Angka Skor' : 'Rahasiakan Skor Sementara'}
-            </button>
+              {isLeaderboardFullscreen
+                ? 'Tayang Penuh'
+                : isLeaderboardVisible
+                  ? 'Panel Aktif'
+                  : 'Tersembunyi'}
+            </span>
+          </div>
 
-            {canResetScores && (
+          {/* Primary Visibility Controls */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={busy}
+              aria-pressed={isLeaderboardFullscreen}
+              onClick={() => void handleShowLeaderboard()}
+              className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-[0.98] disabled:opacity-50 whitespace-nowrap ${
+                isLeaderboardFullscreen
+                  ? 'bg-violet-700 text-white ring-2 ring-violet-700/20 shadow-sm hover:bg-violet-800'
+                  : 'bg-violet-700 text-white hover:bg-violet-800'
+              }`}
+            >
+              <Eye className="w-4 h-4 shrink-0" />
+              {isLeaderboardFullscreen ? 'Sedang Tayang ke Peserta' : 'Tampilkan Leaderboard'}
+            </button>
+            <button
+              type="button"
+              disabled={busy || !isLeaderboardVisible}
+              aria-pressed={!isLeaderboardVisible}
+              onClick={() => void handleHideLeaderboard()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold transition-all duration-150 hover:bg-slate-50 active:scale-[0.98] disabled:opacity-40 whitespace-nowrap"
+            >
+              <EyeOff className="w-4 h-4 shrink-0" />
+              {isLeaderboardVisible ? 'Sembunyikan dari Peserta' : 'Sudah Tersembunyi'}
+            </button>
+          </div>
+
+          {/* Mode & Score Visibility Controls */}
+          <div className="divide-y divide-slate-200/80 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900">Mode Tampilan Peringkat</div>
+                <div className="text-[11px] text-slate-600 mt-0.5">
+                  {currentLeaderboardMode === 'final'
+                    ? 'Podium Akhir: Menampilkan judul peringkat akhir pelatihan.'
+                    : 'Sementara: Menampilkan progres klasemen live selama sesi.'}
+                </div>
+              </div>
+              <div className="inline-flex rounded-xl border border-slate-200 p-1 bg-white shrink-0 self-start sm:self-center">
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={currentLeaderboardMode === 'interim'}
+                  onClick={() => void handleChangeLeaderboardMode('interim')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    currentLeaderboardMode === 'interim'
+                      ? 'bg-violet-700 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Sementara
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={currentLeaderboardMode === 'final'}
+                  onClick={() => void handleChangeLeaderboardMode('final')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    currentLeaderboardMode === 'final'
+                      ? 'bg-violet-700 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Podium Akhir
+                </button>
+              </div>
+            </div>
+
+            <div className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900">Rahasiakan Angka Skor</div>
+                <div className="text-[11px] text-slate-600 mt-0.5">
+                  {scoresTemporarilyHidden
+                    ? 'Aktif: Angka poin disembunyikan sementara untuk menjaga kejutan juara.'
+                    : 'Nonaktif: Seluruh peringkat dan total poin tampil terbuka.'}
+                </div>
+              </div>
               <button
                 type="button"
+                role="switch"
+                aria-checked={scoresTemporarilyHidden}
+                aria-label="Toggle rahasiakan angka skor sementara"
                 disabled={busy}
-                onClick={() => void handleResetLeaderboard()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50"
+                onClick={() => void handleToggleHideScores(!scoresTemporarilyHidden)}
+                className="inline-flex items-center gap-2 shrink-0 self-start sm:self-center disabled:opacity-50"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <span
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                    scoresTemporarilyHidden ? 'bg-amber-500' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                      scoresTemporarilyHidden ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
+                <span className="text-xs font-semibold text-slate-800 whitespace-nowrap">
+                  {scoresTemporarilyHidden ? 'Dirahasiakan' : 'Terlihat'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {canResetScores && (
+            <div className="pt-2 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <p className="text-[11px] text-slate-500">
+                Kembalikan seluruh poin kuis & coding game ke 0 untuk memulai ulang klasemen.
+              </p>
+              <button
+                type="button"
+                disabled={busy || leaderboardStats.count === 0}
+                onClick={() => void handleResetLeaderboard()}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 active:scale-[0.98] transition-all disabled:opacity-40 whitespace-nowrap shrink-0 self-start sm:self-auto"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                 Reset Skor
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
