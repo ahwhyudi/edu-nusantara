@@ -127,16 +127,24 @@
             return;
         }
 
-        if (mode === 'quiz' && data.activeQuestion) {
+        if (mode === 'quiz' && (data.activeQuiz || data.activeQuestion)) {
             lastProjKey = 'quiz';
-            const q = data.activeQuestion;
-            const opts = Array.isArray(q.options) ? q.options : [];
-            const labels = ['A', 'B', 'C', 'D', 'E', 'F'];
+            const qz = data.activeQuiz;
+            const simultaneous = ls.quiz_simultaneous !== false;
+            const durMode = ls.quiz_duration_mode || (qz && qz.duration_mode) || 'per_question';
+            const sessSecs = Number(ls.quiz_session_duration_seconds || (qz && qz.session_duration_seconds) || 300);
             const started = Number(ls.quiz_started_at_ms || 0);
             const nowMs = Number(data.serverNowMs || Date.now());
-            const rem = ls.quiz_state === 'open' && started
-                ? Math.max(0, Math.ceil((started + q.duration_seconds * 1000 - nowMs) / 1000))
-                : q.duration_seconds;
+            const remSess = ls.quiz_state === 'open' && simultaneous && durMode === 'per_session' && started
+                ? Math.max(0, Math.ceil((started + sessSecs * 1000 - nowMs) / 1000))
+                : sessSecs;
+            const stateBadge = ls.quiz_state === 'open'
+                ? 'Kuis Sedang Berlangsung'
+                : ls.quiz_state === 'paused'
+                ? 'Dihentikan Sementara'
+                : ls.quiz_state === 'closed'
+                ? 'Kuis Ditutup'
+                : 'Menunggu Dimulai';
 
             if (ls.quiz_state === 'countdown') {
                 canvas.innerHTML =
@@ -148,36 +156,30 @@
                 return;
             }
 
-            canvas.innerHTML =
-                '<div class="w-full max-w-5xl bg-white text-slate-900 rounded-2xl p-8 sm:p-10 shadow-2xl">' +
-                    '<div class="flex items-center justify-between gap-4 pb-4 border-b border-slate-200">' +
-                        '<span class="text-sm font-semibold text-violet-700">Poin Dasar ' + q.base_points + ' + Bonus hingga ' + q.max_speed_bonus + '</span>' +
-                        '<span class="inline-flex items-center gap-1.5 font-mono-nums text-xl font-bold ' + (rem <= 5 && ls.quiz_state === 'open' ? 'text-rose-600' : 'text-slate-900') + '">' +
-                            '<i data-lucide="clock" class="w-5 h-5"></i>' + (ls.quiz_state === 'closed' ? 'Ditutup' : rem + ' dtk') +
-                        '</span>' +
-                    '</div>' +
-                    '<h2 class="mt-6 font-display text-2xl sm:text-3xl font-bold text-slate-900 leading-snug">' + esc(q.prompt) + '</h2>' +
-                    (opts.length
-                        ? '<div class="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">' +
-                            opts.map(function (o, i) {
-                                const isAns = ls.quiz_state === 'closed' && q.correct_answer === o;
-                                return '<div class="rounded-xl border-2 p-4 flex items-center gap-3 ' + (isAns ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200 bg-slate-50') + '">' +
-                                    '<span class="w-8 h-8 rounded-lg flex items-center justify-center font-bold text-sm ' + (isAns ? 'bg-emerald-600 text-white' : 'bg-white border border-slate-200 text-slate-700') + '">' + (labels[i] || (i + 1)) + '</span>' +
-                                    '<span class="text-base sm:text-lg font-medium text-slate-900">' + esc(o) + '</span>' +
-                                '</div>';
-                            }).join('') +
-                          '</div>'
-                        : '<div class="mt-6 rounded-xl bg-slate-50 border border-slate-200 p-5 text-slate-600 text-base">Peserta mengetik jawaban singkat di perangkat masing-masing.</div>') +
-                    (ls.quiz_state === 'closed' && q.correct_answer
-                        ? '<div class="mt-6 rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-900">' +
-                              '<div class="text-xs font-bold uppercase tracking-wider text-emerald-700">Kunci Jawaban</div>' +
-                              '<div class="text-lg font-bold mt-0.5">' + esc(q.correct_answer) + '</div>' +
-                              (q.explanation ? '<p class="text-sm mt-1 text-emerald-800">' + esc(q.explanation) + '</p>' : '') +
-                          '</div>'
-                        : '') +
-                '</div>';
-            if (window.refreshIcons) window.refreshIcons();
-            return;
+            if (qz) {
+                const mins = Math.floor(remSess / 60);
+                const secs = remSess % 60;
+                const remText = String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+                canvas.innerHTML =
+                    '<div class="w-full max-w-4xl bg-white text-slate-900 rounded-2xl p-8 sm:p-12 shadow-2xl space-y-6">' +
+                        '<div class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">' +
+                            '<span class="px-3 py-1 rounded-lg bg-violet-100 text-violet-800 text-xs font-bold uppercase tracking-wider">' + esc(stateBadge) + '</span>' +
+                            (durMode === 'per_session' && simultaneous && ls.quiz_state === 'open'
+                                ? '<span class="inline-flex items-center gap-1.5 font-mono-nums text-2xl font-extrabold ' + (remSess <= 15 ? 'text-rose-600' : 'text-violet-700') + '"><i data-lucide="clock" class="w-5 h-5"></i>' + remText + '</span>'
+                                : '<span class="text-sm font-semibold text-slate-600">' + (durMode === 'per_session' ? 'Durasi Seluruh Sesi (' + Math.round(sessSecs / 60) + ' mnt)' : 'Durasi Per Soal') + '</span>') +
+                        '</div>' +
+                        '<div>' +
+                            '<h2 class="font-display text-3xl sm:text-4xl font-extrabold text-slate-900">' + esc(qz.title) + '</h2>' +
+                            '<p class="mt-2 text-slate-600 text-base">' + (simultaneous ? 'Seluruh peserta mengerjakan serentak di perangkat masing-masing.' : 'Timer pengerjaan dimulai saat masing-masing peserta masuk ke halaman kuis.') + '</p>' +
+                        '</div>' +
+                        '<div class="grid grid-cols-2 gap-4">' +
+                            '<div class="rounded-xl bg-slate-50 border border-slate-200 p-5"><div class="text-xs text-slate-500">Jumlah Soal</div><div class="text-3xl font-extrabold font-mono-nums text-slate-900 mt-1">' + Number(qz.questions_count || 0) + '</div></div>' +
+                            '<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-5"><div class="text-xs text-emerald-700">Total Jawaban Masuk</div><div class="text-3xl font-extrabold font-mono-nums text-emerald-900 mt-1">' + Number(qz.answers_count || 0) + '</div></div>' +
+                        '</div>' +
+                    '</div>';
+                if (window.refreshIcons) window.refreshIcons();
+                return;
+            }
         }
 
         if (mode === 'leaderboard') {

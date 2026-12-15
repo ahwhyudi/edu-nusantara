@@ -18,10 +18,12 @@ import type {
   LeaderboardEntry,
   LiveSession,
   Participant,
+  ParticipantQuizAttempt,
   ParticipantSession,
   PresentationDeck,
   PresentationSlide,
   QuizAnswer,
+  QuizDurationMode,
   QuizQuestion,
   QuizQuestionKey,
   QuizSet,
@@ -174,6 +176,16 @@ const decks = new Map<string, PresentationDeck>();
 const quizzes = new Map<string, QuizSet>();
 const questions = new Map<string, StoredQuestion>();
 const quizAnswers = new Map<string, QuizAnswer>();
+const participantQuizAttempts = new Map<string, ParticipantQuizAttempt>();
+
+function getQuizAttemptKey(
+  eventId: string,
+  quizId: string,
+  participantId: string,
+  challengeToken?: string
+): string {
+  return `${eventId}__${quizId || 'default'}__${participantId}__${challengeToken || 'default'}`;
+}
 const gameConfigs = new Map<string, CodingGameConfig>();
 const gameResults = new Map<string, GameResult>();
 const leaderboardEntries = new Map<string, LeaderboardEntry>();
@@ -208,6 +220,9 @@ function seedEventDefaults(eventId: string): void {
       sessionStatus: 'idle',
       activeSlideIndex: 0,
       quizState: 'idle',
+      quizSimultaneous: true,
+      quizDurationMode: 'per_question',
+      quizSessionDurationSeconds: 300,
       activeGameLevelId: 'level-1',
       gameState: 'open',
       leaderboardVisible: false,
@@ -411,6 +426,8 @@ function seedInitialData(): void {
     title: 'Kuis Simulasi Pedagogi & Komputasi',
     description: 'Kuis uji coba dengan penilaian server-side & bonus kecepatan.',
     speedFormula: 'linear',
+    durationMode: 'per_question',
+    sessionDurationSeconds: 300,
     createdAt: nowIso,
   });
 
@@ -493,6 +510,9 @@ function seedInitialData(): void {
     activeQuizId: quizId,
     activeQuestionId: q1Id,
     quizState: 'idle',
+    quizSimultaneous: true,
+    quizDurationMode: 'per_question',
+    quizSessionDurationSeconds: 300,
     activeGameLevelId: 'level-1',
     gameState: 'open',
     leaderboardVisible: true,
@@ -909,6 +929,7 @@ async function createServer() {
     const session = liveSessions.get(event.id)!;
     const eventSlides = getEventSlides(event.id);
     const eventParticipants = getEventParticipants(event.id).map(toPublicParticipant);
+    const eventQuizzes = Array.from(quizzes.values()).filter((q) => q.eventId === event.id);
     const eventQuestions = Array.from(questions.values())
       .filter((q) => q.eventId === event.id)
       .sort((a, b) => a.orderIndex - b.orderIndex)
@@ -917,6 +938,13 @@ async function createServer() {
     const leaderboard = getEventLeaderboard(event.id);
     const dialogs = Array.from(characterDialogs.values()).filter((d) => d.eventId === event.id);
     const assets = Array.from(audioAssets.values()).filter((a) => a.eventId === event.id);
+
+    const activeQuizId = session.activeQuizId || eventQuizzes[0]?.id || 'default';
+    const myQuizAttempt = participantId
+      ? participantQuizAttempts.get(
+          getQuizAttemptKey(event.id, activeQuizId, participantId, session.quizChallengeToken)
+        ) ?? null
+      : null;
 
     const myGameResults = participantId
       ? Array.from(gameResults.values()).filter(
@@ -943,6 +971,7 @@ async function createServer() {
       session,
       slides: eventSlides,
       participants: eventParticipants,
+      quizzes: eventQuizzes,
       questions: eventQuestions,
       gameConfig,
       leaderboard,
@@ -950,6 +979,55 @@ async function createServer() {
       audioAssets: assets,
       myGameResults,
       myQuizAnswers,
+      myQuizAttempt,
+    });
+  });
+
+  app.post('/app-api/participant/quiz/start', (req, res) => {
+    const eventId = String(req.body?.eventId || '');
+    const participantId = String(req.body?.participantId || '');
+    const questionId = String(req.body?.questionId || '');
+
+    const event = events.get(eventId);
+    const participant = participants.get(participantId);
+    if (!event || !participant || participant.eventId !== event.id) {
+      res.status(404).json({ message: 'Data peserta atau kegiatan tidak ditemukan.' });
+      return;
+    }
+
+    const liveSession = liveSessions.get(event.id);
+    if (!liveSession || liveSession.quizState !== 'open') {
+      res.status(409).json({ message: 'Kuis sedang tidak dibuka oleh pemateri.' });
+      return;
+    }
+
+    const quizId = String(req.body?.quizId || liveSession.activeQuizId || 'default');
+    const attemptKey = getQuizAttemptKey(
+      event.id,
+      quizId,
+      participant.id,
+      liveSession.quizChallengeToken
+    );
+    const nowMs = Date.now();
+    let attempt = participantQuizAttempts.get(attemptKey);
+    if (!attempt) {
+      attempt = {
+        eventId: event.id,
+        quizId,
+        participantId: participant.id,
+        startedAtMs: nowMs,
+        questionStartedAtMs: {},
+      };
+      participantQuizAttempts.set(attemptKey, attempt);
+    }
+
+    if (questionId && !attempt.questionStartedAtMs[questionId]) {
+      attempt.questionStartedAtMs[questionId] = nowMs;
+    }
+
+    res.json({
+      attempt,
+      serverNowMs: nowMs,
     });
   });
 
@@ -986,14 +1064,56 @@ async function createServer() {
     }
 
     const liveSession = liveSessions.get(event.id);
-    if (!liveSession || liveSession.quizState !== 'open' || liveSession.activeQuestionId !== question.id) {
-      res.status(409).json({ message: 'Waktu kuis untuk soal ini sedang tidak dibuka.' });
+    if (
+      !liveSession ||
+      liveSession.quizState !== 'open' ||
+      (liveSession.activeQuizId && liveSession.activeQuizId !== question.quizId)
+    ) {
+      res.status(409).json({ message: 'Kuis sedang dihentikan atau ditutup oleh pemateri.' });
       return;
     }
 
     const nowMs = Date.now();
-    const startedAtMs = liveSession.quizStartedAtMs || nowMs;
-    const responseMs = Math.max(250, Math.min(600000, nowMs - startedAtMs));
+    const quizSet = quizzes.get(question.quizId);
+    const durationMode: QuizDurationMode =
+      liveSession.quizDurationMode || quizSet?.durationMode || 'per_question';
+    const sessionDurationSeconds =
+      liveSession.quizSessionDurationSeconds || quizSet?.sessionDurationSeconds || 300;
+    const simultaneous = liveSession.quizSimultaneous !== false;
+
+    const attemptKey = getQuizAttemptKey(
+      event.id,
+      question.quizId,
+      participant.id,
+      liveSession.quizChallengeToken
+    );
+    let attempt = participantQuizAttempts.get(attemptKey);
+    if (!attempt) {
+      attempt = {
+        eventId: event.id,
+        quizId: question.quizId,
+        participantId: participant.id,
+        startedAtMs: simultaneous ? (liveSession.quizStartedAtMs || nowMs) : nowMs,
+        questionStartedAtMs: { [question.id]: nowMs },
+      };
+      participantQuizAttempts.set(attemptKey, attempt);
+    }
+
+    const quizQuestionsList = Array.from(questions.values())
+      .filter((q) => q.quizId === question.quizId)
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+    const isFirstQuestion = quizQuestionsList[0]?.id === question.id;
+
+    const sessionAnchorMs = simultaneous
+      ? (liveSession.quizStartedAtMs || attempt.startedAtMs || nowMs)
+      : (attempt.startedAtMs || nowMs);
+
+    const questionStartMs =
+      attempt.questionStartedAtMs[question.id] ??
+      (simultaneous && isFirstQuestion ? (liveSession.quizStartedAtMs || nowMs) : sessionAnchorMs);
+
+    const responseMs = Math.max(250, Math.min(3600000, nowMs - questionStartMs));
+    const sessionElapsedMs = Math.max(0, nowMs - sessionAnchorMs);
 
     const grade = gradeQuizSubmission({
       questionType: question.type,
@@ -1004,6 +1124,9 @@ async function createServer() {
       speedFormula: question.speedFormula,
       durationSeconds: question.durationSeconds,
       responseMs,
+      ...(durationMode === 'per_session'
+        ? { sessionDurationSeconds, sessionElapsedMs }
+        : {}),
     });
 
     const sig = signPayload({
@@ -1277,18 +1400,27 @@ async function createServer() {
 
   app.post('/app-api/quiz/seal', requireStaff, (req, res) => {
     const eventId = String(req.body?.eventId || '');
+    const quizId = String(req.body?.quizId || '');
     const questionId = String(req.body?.questionId || '');
     const countdown = Math.max(0, Math.min(15, Number(req.body?.countdownSeconds ?? 3)));
-    const q = questions.get(questionId);
-    if (!q || q.eventId !== eventId) {
-      res.status(404).json({ message: 'Soal tidak ditemukan.' });
+
+    const quizSet = quizId ? quizzes.get(quizId) : undefined;
+    const q = questionId ? questions.get(questionId) : undefined;
+    const resolvedQuizId = quizSet?.id || q?.quizId || '';
+    const hasQuestions = Array.from(questions.values()).some(
+      (item) => item.eventId === eventId && (!resolvedQuizId || item.quizId === resolvedQuizId)
+    );
+
+    if (!events.has(eventId) || !hasQuestions) {
+      res.status(404).json({ message: 'Paket kuis atau soal tidak ditemukan.' });
       return;
     }
 
     res.json({
       challengeToken: randomToken(12),
       startedAtMs: Date.now() + countdown * 1000,
-      questionId: q.id,
+      quizId: resolvedQuizId,
+      questionId: q?.id,
     });
   });
 
@@ -1805,9 +1937,14 @@ async function createServer() {
       eventId,
       updatedAt: new Date().toISOString(),
     };
-    if (patch.quizState === 'open' && !patch.quizStartedAtMs) {
-      next.quizStartedAtMs = Date.now();
-      next.quizChallengeToken = patch.quizChallengeToken || randomToken(12);
+    if (patch.quizState === 'open') {
+      if (current.quizState === 'paused' && !patch.quizChallengeToken) {
+        next.quizStartedAtMs = current.quizStartedAtMs || Date.now();
+        next.quizChallengeToken = current.quizChallengeToken || randomToken(12);
+      } else if (!patch.quizStartedAtMs) {
+        next.quizStartedAtMs = Date.now();
+        next.quizChallengeToken = patch.quizChallengeToken || randomToken(12);
+      }
     }
     liveSessions.set(eventId, next);
     bumpEventVersion(eventId);
@@ -2089,6 +2226,36 @@ async function createServer() {
       res.status(404).json({ message: 'Kegiatan tidak ditemukan.' });
       return;
     }
+    const existingId = req.body?.id ? String(req.body.id) : null;
+    const durationMode: QuizDurationMode =
+      req.body?.durationMode === 'per_session' ? 'per_session' : 'per_question';
+    const sessionDurationSeconds = Math.max(
+      30,
+      Math.min(7200, Number(req.body?.sessionDurationSeconds ?? 300))
+    );
+
+    if (existingId && quizzes.has(existingId)) {
+      const existing = quizzes.get(existingId)!;
+      const updated: QuizSet = {
+        ...existing,
+        title: req.body?.title !== undefined ? String(req.body.title).trim() : existing.title,
+        description:
+          req.body?.description !== undefined
+            ? String(req.body.description).trim()
+            : existing.description,
+        speedFormula: req.body?.speedFormula || existing.speedFormula,
+        durationMode: req.body?.durationMode ? durationMode : existing.durationMode || 'per_question',
+        sessionDurationSeconds:
+          req.body?.sessionDurationSeconds !== undefined
+            ? sessionDurationSeconds
+            : existing.sessionDurationSeconds || 300,
+      };
+      quizzes.set(existing.id, updated);
+      bumpEventVersion(eventId);
+      res.json({ id: existing.id, quiz: updated });
+      return;
+    }
+
     const id = nextId();
     const quiz: QuizSet = {
       id,
@@ -2096,6 +2263,8 @@ async function createServer() {
       title: String(req.body?.title || 'Kuis Baru').trim(),
       description: String(req.body?.description || '').trim(),
       speedFormula: req.body?.speedFormula || 'linear',
+      durationMode,
+      sessionDurationSeconds,
       createdAt: new Date().toISOString(),
     };
     quizzes.set(id, quiz);

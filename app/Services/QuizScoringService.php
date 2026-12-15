@@ -79,10 +79,14 @@ class QuizScoringService
         int $maxSpeedBonus,
         string $speedFormula,
         int $durationSeconds,
-        int $responseMs
+        int $responseMs,
+        ?int $sessionDurationSeconds = null,
+        ?int $sessionElapsedMs = null
     ): array {
-        $maxDurationMs = ($durationSeconds * 1000) + 1500;
-        $isWithinTime = $responseMs >= 0 && $responseMs <= $maxDurationMs;
+        $useSessionLimit = $sessionDurationSeconds !== null && $sessionDurationSeconds > 0 && $sessionElapsedMs !== null;
+        $isWithinTime = $useSessionLimit
+            ? ($sessionElapsedMs >= 0 && $sessionElapsedMs <= ($sessionDurationSeconds * 1000) + 2000)
+            : ($responseMs >= 0 && $responseMs <= ($durationSeconds * 1000) + 1500);
 
         if (! $isWithinTime) {
             return [

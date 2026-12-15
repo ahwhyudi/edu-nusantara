@@ -7,10 +7,12 @@ import {
   Pencil,
   X,
   AlertCircle,
+  Clock,
 } from 'lucide-react';
 import type {
   AdminRole,
   QuestionType,
+  QuizDurationMode,
   QuizQuestion,
   QuizQuestionKey,
   QuizSet,
@@ -23,6 +25,7 @@ import {
   createQuizSet,
   deleteQuizQuestion,
   saveQuizQuestion,
+  updateQuizSet,
 } from '../../lib/firestoreService';
 import { useFeedback } from '../ui/FeedbackProvider';
 
@@ -60,7 +63,10 @@ export function AdminQuizzes({
 
   const [quizTitle, setQuizTitle] = useState('');
   const [quizFormula, setQuizFormula] = useState<SpeedFormula>('linear');
+  const [quizDurationMode, setQuizDurationMode] = useState<QuizDurationMode>('per_question');
+  const [quizSessionMinutes, setQuizSessionMinutes] = useState<number>(5);
   const [selectedQuizId, setSelectedQuizId] = useState<string>('');
+  const [activeQuizMinutesInput, setActiveQuizMinutesInput] = useState<string>('5');
 
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
   const [qType, setQType] = useState<QuestionType>('multiple_choice');
@@ -81,6 +87,11 @@ export function AdminQuizzes({
     () => quizzes.find((q) => q.id === selectedQuizId) ?? quizzes[0] ?? null,
     [quizzes, selectedQuizId]
   );
+
+  React.useEffect(() => {
+    const mins = Math.max(1, Math.round((activeQuiz?.sessionDurationSeconds ?? 300) / 60));
+    setActiveQuizMinutesInput(String(mins));
+  }, [activeQuiz?.id, activeQuiz?.sessionDurationSeconds]);
   const quizQuestions = useMemo(
     () => (activeQuiz ? questions.filter((q) => q.quizId === activeQuiz.id) : []),
     [activeQuiz, questions]
@@ -172,10 +183,13 @@ export function AdminQuizzes({
     }
     setSaving(true);
     try {
+      const clampedMinutes = Math.max(1, Math.min(180, Number(quizSessionMinutes) || 5));
       const id = await createQuizSet({
         eventId: event.id,
         title: quizTitle.trim(),
         speedFormula: quizFormula,
+        durationMode: quizDurationMode,
+        sessionDurationSeconds: clampedMinutes * 60,
       });
       setSelectedQuizId(id);
       setQuizTitle('');
@@ -185,6 +199,30 @@ export function AdminQuizzes({
       notifyError(
         'Gagal Membuat Paket Kuis',
         err instanceof Error ? err.message : 'Terjadi kesalahan saat membuat paket kuis.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUpdateActiveQuizSettings = async (patch: {
+    durationMode?: QuizDurationMode;
+    sessionDurationSeconds?: number;
+    speedFormula?: SpeedFormula;
+  }) => {
+    if (!activeQuiz || !canManage) return;
+    setSaving(true);
+    try {
+      await updateQuizSet({
+        id: activeQuiz.id,
+        eventId: event.id,
+        ...patch,
+      });
+      notifySuccess('Pengaturan Kuis Disimpan', 'Skema waktu dan penilaian paket kuis diperbarui.');
+    } catch (err) {
+      notifyError(
+        'Gagal Menyimpan Pengaturan',
+        err instanceof Error ? err.message : 'Tidak dapat memperbarui pengaturan paket kuis.'
       );
     } finally {
       setSaving(false);
@@ -316,66 +354,180 @@ export function AdminQuizzes({
       {canManage && (
         <form
           onSubmit={handleCreateQuiz}
-          className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row items-stretch sm:items-end gap-3"
+          className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3"
         >
-          <div className="flex-1">
-            <label htmlFor="quiz-set-title" className="block text-xs font-semibold text-slate-700 mb-1">
-              Buat Paket Kuis Baru
-            </label>
-            <input
-              id="quiz-set-title"
-              type="text"
-              value={quizTitle}
-              onChange={(e) => setQuizTitle(e.target.value)}
-              placeholder="Contoh: Kuis Sesi Pagi — Pedagogi Digital"
-              className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
-            />
-          </div>
-          <div className="sm:w-52">
-            <label htmlFor="quiz-formula" className="block text-xs font-semibold text-slate-700 mb-1">
-              Rumus Bonus Kecepatan
-            </label>
-            <select
-              id="quiz-formula"
-              value={quizFormula}
-              onChange={(e) => setQuizFormula(e.target.value as SpeedFormula)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-end gap-3">
+            <div className="flex-1">
+              <label htmlFor="quiz-set-title" className="block text-xs font-semibold text-slate-700 mb-1">
+                Buat Paket Kuis Baru
+              </label>
+              <input
+                id="quiz-set-title"
+                type="text"
+                value={quizTitle}
+                onChange={(e) => setQuizTitle(e.target.value)}
+                placeholder="Contoh: Kuis Sesi Pagi — Pedagogi Digital"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div className="sm:w-48">
+              <label htmlFor="quiz-formula" className="block text-xs font-semibold text-slate-700 mb-1">
+                Rumus Bonus Kecepatan
+              </label>
+              <select
+                id="quiz-formula"
+                value={quizFormula}
+                onChange={(e) => setQuizFormula(e.target.value as SpeedFormula)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                <option value="linear">Linear (Proporsional)</option>
+                <option value="tiered">Bertingkat (Cepat/Sedang/Lambat)</option>
+                <option value="exponential">Eksponensial (Fokus Tercepat)</option>
+              </select>
+            </div>
+            <div className="sm:w-44">
+              <label htmlFor="quiz-duration-mode" className="block text-xs font-semibold text-slate-700 mb-1">
+                Mode Durasi
+              </label>
+              <select
+                id="quiz-duration-mode"
+                value={quizDurationMode}
+                onChange={(e) => setQuizDurationMode(e.target.value as QuizDurationMode)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                <option value="per_question">Per Soal</option>
+                <option value="per_session">Seluruh Sesi</option>
+              </select>
+            </div>
+            {quizDurationMode === 'per_session' && (
+              <div className="sm:w-36">
+                <label htmlFor="quiz-session-mins" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Durasi Sesi (menit)
+                </label>
+                <input
+                  id="quiz-session-mins"
+                  type="number"
+                  min={1}
+                  max={180}
+                  value={quizSessionMinutes}
+                  onChange={(e) => setQuizSessionMinutes(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono-nums"
+                />
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={saving || !quizTitle.trim()}
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800 disabled:opacity-50 whitespace-nowrap"
             >
-              <option value="linear">Linear (Proporsional)</option>
-              <option value="tiered">Bertingkat (Cepat/Sedang/Lambat)</option>
-              <option value="exponential">Eksponensial (Fokus Tercepat)</option>
-            </select>
+              <Plus className="w-4 h-4" />
+              Buat Kuis
+            </button>
           </div>
-          <button
-            type="submit"
-            disabled={saving || !quizTitle.trim()}
-            className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800 disabled:opacity-50 whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            Buat Kuis
-          </button>
         </form>
       )}
 
       {quizzes.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          {quizzes.map((qz) => (
-            <button
-              key={qz.id}
-              type="button"
-              onClick={() => {
-                setSelectedQuizId(qz.id);
-                resetQuestionForm();
-              }}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold border transition-colors ${
-                activeQuiz?.id === qz.id
-                  ? 'bg-violet-700 text-white border-violet-700'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              {qz.title} ({qz.speedFormula})
-            </button>
-          ))}
+          {quizzes.map((qz) => {
+            const modeLabel =
+              qz.durationMode === 'per_session'
+                ? `Seluruh Sesi · ${Math.max(1, Math.round((qz.sessionDurationSeconds ?? 300) / 60))} mnt`
+                : 'Per Soal';
+            return (
+              <button
+                key={qz.id}
+                type="button"
+                onClick={() => {
+                  setSelectedQuizId(qz.id);
+                  resetQuestionForm();
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                  activeQuiz?.id === qz.id
+                    ? 'bg-violet-700 text-white border-violet-700'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {qz.title} · {modeLabel}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {activeQuiz && canManage && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <Clock className="w-4 h-4 text-violet-700" />
+              Pengaturan Waktu &amp; Penilaian: {activeQuiz.title}
+            </div>
+            <p className="text-xs text-slate-600">
+              {activeQuiz.durationMode === 'per_session'
+                ? `Peserta memiliki batas waktu total ${Math.max(1, Math.round((activeQuiz.sessionDurationSeconds ?? 300) / 60))} menit (${activeQuiz.sessionDurationSeconds ?? 300} detik) untuk menyelesaikan seluruh ${quizQuestions.length} soal.`
+                : 'Setiap soal menggunakan batas waktu masing-masing yang diatur pada form soal di bawah.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+              {(
+                [
+                  { id: 'per_question', label: 'Per Soal' },
+                  { id: 'per_session', label: 'Seluruh Sesi' },
+                ] as const
+              ).map((opt) => {
+                const active = (activeQuiz.durationMode || 'per_question') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      void handleUpdateActiveQuizSettings({
+                        durationMode: opt.id,
+                        sessionDurationSeconds: activeQuiz.sessionDurationSeconds ?? 300,
+                      })
+                    }
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      active
+                        ? 'bg-violet-700 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeQuiz.durationMode === 'per_session' && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="active-quiz-session-mins" className="text-xs font-semibold text-slate-700">
+                  Total Sesi:
+                </label>
+                <input
+                  id="active-quiz-session-mins"
+                  type="number"
+                  min={1}
+                  max={180}
+                  value={activeQuizMinutesInput}
+                  onChange={(e) => setActiveQuizMinutesInput(e.target.value)}
+                  onBlur={() => {
+                    const mins = Math.max(1, Math.min(180, Number(activeQuizMinutesInput) || 1));
+                    setActiveQuizMinutesInput(String(mins));
+                    if (mins * 60 !== (activeQuiz.sessionDurationSeconds ?? 300)) {
+                      void handleUpdateActiveQuizSettings({
+                        durationMode: 'per_session',
+                        sessionDurationSeconds: mins * 60,
+                      });
+                    }
+                  }}
+                  className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono-nums"
+                />
+                <span className="text-xs text-slate-600">menit</span>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -429,19 +581,26 @@ export function AdminQuizzes({
                 </div>
                 <div>
                   <label htmlFor="q-dur" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Durasi (detik)
+                    {activeQuiz.durationMode === 'per_session'
+                      ? 'Referensi Bonus Cepat (detik)'
+                      : 'Durasi Soal (detik)'}
                   </label>
                   <input
                     id="q-dur"
                     type="number"
                     min={5}
-                    max={180}
+                    max={600}
                     value={durationSeconds}
                     onChange={(e) => setDurationSeconds(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono-nums"
                   />
                 </div>
               </div>
+              {activeQuiz.durationMode === 'per_session' && (
+                <p className="text-[11px] text-slate-500 -mt-2">
+                  Paket ini memakai mode <strong>Seluruh Sesi</strong>. Nilai detik di atas hanya dipakai sebagai acuan hitung bonus kecepatan per soal.
+                </p>
+              )}
 
               <div>
                 <label htmlFor="q-prompt" className="block text-xs font-semibold text-slate-700 mb-1">

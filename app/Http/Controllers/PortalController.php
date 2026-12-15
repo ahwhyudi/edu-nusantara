@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\AppSetting;
 use App\Models\LiveSession;
 use App\Models\PresentationSlide;
+use App\Models\Quiz;
+use App\Models\QuizAnswer;
 use App\Models\QuizQuestion;
 use App\Models\TrainingEvent;
 use Illuminate\Http\JsonResponse;
@@ -57,6 +59,17 @@ class PortalController extends Controller
             ? PresentationSlide::where('event_id', $event->id)->find($liveSession->active_slide_id)
             : PresentationSlide::where('event_id', $event->id)->orderBy('order_index')->first();
 
+        $activeQuiz = $liveSession->active_quiz_id
+            ? Quiz::where('event_id', $event->id)->find($liveSession->active_quiz_id)
+            : Quiz::where('event_id', $event->id)->orderByDesc('created_at')->first();
+
+        $activeQuizQuestionsCount = $activeQuiz
+            ? QuizQuestion::where('quiz_id', $activeQuiz->id)->count()
+            : 0;
+        $activeQuizAnswersCount = $activeQuiz
+            ? QuizAnswer::where('quiz_id', $activeQuiz->id)->count()
+            : 0;
+
         $activeQuestion = $liveSession->active_question_id
             ? QuizQuestion::where('event_id', $event->id)->find($liveSession->active_question_id)
             : null;
@@ -66,6 +79,14 @@ class PortalController extends Controller
         return response()->json([
             'liveSession' => $liveSession,
             'activeSlide' => $activeSlide,
+            'activeQuiz' => $activeQuiz ? [
+                'id' => $activeQuiz->id,
+                'title' => $activeQuiz->title,
+                'duration_mode' => $liveSession->quiz_duration_mode ?: ($activeQuiz->duration_mode ?: 'per_question'),
+                'session_duration_seconds' => (int) ($liveSession->quiz_session_duration_seconds ?: ($activeQuiz->session_duration_seconds ?: 300)),
+                'questions_count' => $activeQuizQuestionsCount,
+                'answers_count' => $activeQuizAnswersCount,
+            ] : null,
             'activeQuestion' => $activeQuestion ? [
                 'id' => $activeQuestion->id,
                 'prompt' => $activeQuestion->prompt,

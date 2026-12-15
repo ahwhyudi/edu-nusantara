@@ -1,7 +1,8 @@
 export type EventStatus = 'draft' | 'active' | 'paused' | 'finished';
 export type SessionMode = 'waiting' | 'presentation' | 'quiz' | 'game' | 'leaderboard' | 'closing';
 export type SessionStatus = 'idle' | 'live' | 'paused' | 'ended';
-export type QuizState = 'idle' | 'countdown' | 'open' | 'closed';
+export type QuizState = 'idle' | 'countdown' | 'open' | 'paused' | 'closed';
+export type QuizDurationMode = 'per_question' | 'per_session';
 export type GameState = 'idle' | 'open' | 'closed';
 export type SpeedFormula = 'linear' | 'tiered' | 'exponential';
 export type QuestionType = 'multiple_choice' | 'true_false' | 'short_answer';
@@ -153,6 +154,9 @@ export interface LiveSession {
   quizState: QuizState;
   quizStartedAtMs?: number;
   quizChallengeToken?: string;
+  quizSimultaneous?: boolean;
+  quizDurationMode?: QuizDurationMode;
+  quizSessionDurationSeconds?: number;
   activeGameLevelId?: string;
   gameState?: GameState;
   leaderboardVisible: boolean;
@@ -217,7 +221,17 @@ export interface QuizSet {
   title: string;
   description?: string;
   speedFormula: SpeedFormula;
+  durationMode?: QuizDurationMode;
+  sessionDurationSeconds?: number;
   createdAt?: unknown;
+}
+
+export interface ParticipantQuizAttempt {
+  eventId: string;
+  quizId: string;
+  participantId: string;
+  startedAtMs: number;
+  questionStartedAtMs: Record<string, number>;
 }
 
 export interface QuizQuestion {

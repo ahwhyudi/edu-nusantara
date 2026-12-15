@@ -79,6 +79,7 @@ Route::prefix('app-api')->group(function () {
     Route::post('/participant/verify-pin', [AppApiController::class, 'verifyParticipantPin']);
     Route::post('/participant/presence', [AppApiController::class, 'setParticipantPresence']);
     Route::get('/events/{event}/room-state', [AppApiController::class, 'roomState']);
+    Route::post('/participant/quiz/start', [AppApiController::class, 'startQuizAttempt']);
     Route::post('/participant/quiz/submit', [AppApiController::class, 'submitQuizAnswer']);
     Route::post('/participant/game/submit', [AppApiController::class, 'submitGameResult']);
     Route::get('/presentation/capabilities', [AppApiController::class, 'presentationCapabilities']);

@@ -24,9 +24,11 @@ import type {
   LeaderboardEntry,
   LiveSession,
   Participant,
+  ParticipantQuizAttempt,
   PresentationSlide,
   QuizAnswer,
   QuizQuestion,
+  QuizSet,
   SessionMode,
   TrainingEvent,
 } from '../shared/types';
@@ -36,15 +38,18 @@ import {
   lookupEventWithParticipantsByAccessCode,
   restoreParticipantSession,
   setParticipantPresence,
+  startParticipantQuizAttempt,
   subscribeAudioAssets,
   subscribeCharacterDialogs,
   subscribeCodingGameConfig,
   subscribeLeaderboard,
+  subscribeMyQuizAttempt,
   subscribeParticipantGameResults,
-  subscribeParticipantQuestionAnswer,
+  subscribeParticipantQuizAnswers,
   subscribeParticipants,
+  subscribeQuestions,
+  subscribeQuizzes,
   subscribeSession,
-  subscribeSingleQuestion,
   subscribeSlides,
   verifyParticipantPin,
 } from '../lib/firestoreService';
@@ -61,6 +66,7 @@ import {
   DEMO_LEADERBOARD,
   DEMO_PARTICIPANTS,
   DEMO_QUESTIONS,
+  DEMO_QUIZ_SET,
   DEMO_SESSION,
   DEMO_SLIDES,
 } from '../lib/demoSandbox';
@@ -110,8 +116,11 @@ export function ParticipantFlow({
   // Live Room State
   const [session, setSession] = useState<LiveSession | null>(null);
   const [slides, setSlides] = useState<PresentationSlide[]>([]);
+  const [quizzes, setQuizzes] = useState<QuizSet[]>([]);
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [quizAnswers, setQuizAnswers] = useState<QuizAnswer[]>([]);
+  const [myQuizAttempt, setMyQuizAttempt] = useState<ParticipantQuizAttempt | null>(null);
+  const [previewAttempt, setPreviewAttempt] = useState<ParticipantQuizAttempt | null>(null);
   const [gameConfig, setGameConfig] = useState<CodingGameConfig | null>(null);
   const [gameResults, setGameResults] = useState<GameResult[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -131,18 +140,6 @@ export function ParticipantFlow({
       // Ignore storage errors
     }
     return 'presentation';
-  });
-  const [previewQuestionIdx, setPreviewQuestionIdx] = useState<number>(() => {
-    try {
-      const raw = window.sessionStorage.getItem(PREVIEW_STATE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { qIdx?: number };
-        if (typeof parsed.qIdx === 'number') return parsed.qIdx;
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return 0;
   });
   const [previewSlideIdx, setPreviewSlideIdx] = useState<number>(() => {
     try {
@@ -168,14 +165,13 @@ export function ParticipantFlow({
         PREVIEW_STATE_KEY,
         JSON.stringify({
           tab: previewModeTab,
-          qIdx: previewQuestionIdx,
           sIdx: previewSlideIdx,
         })
       );
     } catch {
       // Ignore storage errors
     }
-  }, [isPreviewMode, previewModeTab, previewQuestionIdx, previewSlideIdx]);
+  }, [isPreviewMode, previewModeTab, previewSlideIdx]);
 
   // Network connectivity monitor
   useEffect(() => {
@@ -267,7 +263,15 @@ export function ParticipantFlow({
     setSelectedParticipant(participant);
     setSession(DEMO_SESSION);
     setSlides(DEMO_SLIDES);
+    setQuizzes([DEMO_QUIZ_SET]);
     setQuestions(DEMO_QUESTIONS);
+    setPreviewAttempt({
+      eventId: DEMO_EVENT.id,
+      quizId: DEMO_QUIZ_SET.id,
+      participantId: participant.id,
+      startedAtMs: Date.now(),
+      questionStartedAtMs: {},
+    });
     setLeaderboard(DEMO_LEADERBOARD);
     setDialogs(DEMO_DIALOGS);
     setAudioAssets(DEMO_AUDIO_ASSETS);
@@ -352,38 +356,39 @@ export function ParticipantFlow({
     };
   }, [activeEvent?.id, isPreviewMode, step, selectedParticipant?.id, participants.length]);
 
-  // Scoped single-question & own-answer subscription only when a quiz question is active
+  // Subscribe to full active quiz set, questions, participant answers, and own attempt when quiz is active
   useEffect(() => {
-    if (isPreviewMode || step !== 'room' || !selectedParticipant) return;
-    const isQuizQuestionVisible =
+    if (isPreviewMode || step !== 'room' || !selectedParticipant || !activeEvent) return;
+    const isQuizVisible =
       session?.mode === 'quiz' &&
-      Boolean(session.activeQuestionId) &&
-      (session.quizState === 'countdown' ||
-        session.quizState === 'open' ||
-        session.quizState === 'closed');
+      Boolean(session.quizState) &&
+      session.quizState !== 'idle';
 
-    if (!isQuizQuestionVisible || !session?.activeQuestionId) {
+    if (!isQuizVisible) {
       setQuestions([]);
       setQuizAnswers([]);
+      setMyQuizAttempt(null);
       return;
     }
 
-    const qId = session.activeQuestionId;
-    const unsubQ = subscribeSingleQuestion(
-      qId,
-      (q) => setQuestions(q ? [q] : []),
-      activeEvent?.id
-    );
-    const unsubAns = subscribeParticipantQuestionAnswer(
-      qId,
+    const unsubQuizzes = subscribeQuizzes(activeEvent.id, setQuizzes);
+    const unsubQuestions = subscribeQuestions(activeEvent.id, setQuestions);
+    const unsubAnswers = subscribeParticipantQuizAnswers(
+      activeEvent.id,
       selectedParticipant.id,
-      (ans) => setQuizAnswers(ans ? [ans] : []),
-      activeEvent?.id
+      setQuizAnswers
+    );
+    const unsubAttempt = subscribeMyQuizAttempt(
+      activeEvent.id,
+      selectedParticipant.id,
+      setMyQuizAttempt
     );
 
     return () => {
-      unsubQ();
-      unsubAns();
+      unsubQuizzes();
+      unsubQuestions();
+      unsubAnswers();
+      unsubAttempt();
     };
   }, [
     activeEvent?.id,
@@ -391,8 +396,9 @@ export function ParticipantFlow({
     step,
     selectedParticipant?.id,
     session?.mode,
-    session?.activeQuestionId,
     session?.quizState,
+    session?.activeQuizId,
+    session?.quizChallengeToken,
   ]);
 
   // Adaptive music sync
@@ -476,6 +482,22 @@ export function ParticipantFlow({
         (p.groupName && p.groupName.toLowerCase().includes(q))
     );
   }, [participants, searchQuery]);
+
+  const activeQuizSet = useMemo(() => {
+    if (isPreviewMode) return DEMO_QUIZ_SET;
+    if (quizzes.length === 0) return null;
+    return quizzes.find((qz) => qz.id === session?.activeQuizId) ?? quizzes[0] ?? null;
+  }, [isPreviewMode, quizzes, session?.activeQuizId]);
+
+  const activeQuizQuestions = useMemo(() => {
+    const targetQuizId = isPreviewMode
+      ? DEMO_QUIZ_SET.id
+      : (session?.activeQuizId || activeQuizSet?.id || '');
+    const list = targetQuizId
+      ? questions.filter((q) => q.quizId === targetQuizId)
+      : questions;
+    return [...list].sort((a, b) => a.orderIndex - b.orderIndex);
+  }, [isPreviewMode, questions, session?.activeQuizId, activeQuizSet?.id]);
 
   const pageSize = 24;
   const totalPages = Math.max(1, Math.ceil(filteredParticipants.length / pageSize));
@@ -582,8 +604,11 @@ export function ParticipantFlow({
     setStep('code');
     setSelectedParticipant(null);
     setActiveEvent(null);
+    setQuizzes([]);
     setQuestions([]);
     setQuizAnswers([]);
+    setMyQuizAttempt(null);
+    setPreviewAttempt(null);
     setGameResults([]);
     notifyInfo('Keluar dari Ruang', 'Anda telah keluar dari ruang kegiatan.');
   };
@@ -875,17 +900,6 @@ export function ParticipantFlow({
     ? resolveActiveSlide(slides, undefined, previewSlideIdx)
     : resolveActiveSlide(slides, session?.activeSlideId, session?.activeSlideIndex);
 
-  const activeQuestion =
-    isPreviewMode
-      ? questions[previewQuestionIdx] ?? questions[0] ?? null
-      : questions.find((q) => q.id === session?.activeQuestionId) ?? null;
-
-  const myAnswer = activeQuestion
-    ? quizAnswers.find(
-        (a) => a.questionId === activeQuestion.id && a.participantId === selectedParticipant.id
-      ) ?? null
-    : null;
-
   const myLbEntry = leaderboard.find((l) => l.participantId === selectedParticipant.id);
   const openingDialog = dialogs.find((d) => d.cue === 'opening');
   const quizDialog = dialogs.find((d) => d.cue === 'before_quiz');
@@ -1098,90 +1112,103 @@ export function ParticipantFlow({
         )}
 
         {currentMode === 'quiz' && (
-          <div className="space-y-3">
-            {isPreviewMode && questions.length > 1 && (
-              <div className="flex items-center justify-between bg-white border border-slate-200 rounded-xl px-4 py-2.5">
-                <span className="text-xs font-semibold text-slate-600">
-                  Pilih Soal Simulasi ({previewQuestionIdx + 1}/{questions.length})
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {questions.map((q, idx) => (
-                    <button
-                      key={q.id}
-                      type="button"
-                      onClick={() => setPreviewQuestionIdx(idx)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-semibold ${
-                        idx === previewQuestionIdx
-                          ? 'bg-violet-700 text-white'
-                          : 'bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      Soal {idx + 1}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            <QuizArena
-              eventId={activeEvent.id}
-              session={
-                isPreviewMode
-                  ? { ...DEMO_SESSION, quizState: 'open', quizStartedAtMs: Date.now() }
-                  : session!
-              }
-              question={activeQuestion}
-              participant={selectedParticipant}
-              existingAnswer={myAnswer}
-              isPreviewMode={isPreviewMode}
-              previewQuestionMeta={
-                isPreviewMode
-                  ? DEMO_QUESTIONS.find((dq) => dq.id === activeQuestion?.id)
-                  : undefined
-              }
-              onPreviewAnswerRecorded={(ans) => {
-                setQuizAnswers((prev) => [...prev, ans]);
-                setLeaderboard((prev) => {
-                  const found = prev.find((l) => l.participantId === selectedParticipant.id);
-                  if (found) {
-                    return prev.map((l) =>
-                      l.participantId === selectedParticipant.id
-                        ? {
-                            ...l,
-                            quizPoints: l.quizPoints + ans.totalPoints,
-                            speedBonusTotal: l.speedBonusTotal + ans.speedBonus,
-                            totalPoints: l.totalPoints + ans.totalPoints,
-                          }
-                        : l
-                    );
+          <QuizArena
+            eventId={activeEvent.id}
+            session={
+              isPreviewMode
+                ? {
+                    ...DEMO_SESSION,
+                    quizState: 'open',
+                    quizStartedAtMs: previewAttempt?.startedAtMs ?? Date.now(),
                   }
-                  return [
-                    ...prev,
-                    {
-                      id: `demo-lb-${selectedParticipant.id}`,
-                      eventId: activeEvent.id,
-                      participantId: selectedParticipant.id,
-                      fullName: selectedParticipant.fullName,
-                      institution: selectedParticipant.institution,
-                      quizPoints: ans.totalPoints,
-                      speedBonusTotal: ans.speedBonus,
-                      gamePoints: 0,
-                      totalPoints: ans.totalPoints,
-                    },
-                  ];
+                : session!
+            }
+            activeQuiz={activeQuizSet}
+            questions={activeQuizQuestions}
+            participant={selectedParticipant}
+            allMyAnswers={quizAnswers}
+            myAttempt={isPreviewMode ? previewAttempt : myQuizAttempt}
+            onStartAttempt={async (questionId) => {
+              if (isPreviewMode) {
+                const now = Date.now();
+                setPreviewAttempt((prev) => {
+                  const base: ParticipantQuizAttempt = prev ?? {
+                    eventId: activeEvent.id,
+                    quizId: DEMO_QUIZ_SET.id,
+                    participantId: selectedParticipant.id,
+                    startedAtMs: now,
+                    questionStartedAtMs: {},
+                  };
+                  if (questionId && !base.questionStartedAtMs[questionId]) {
+                    return {
+                      ...base,
+                      questionStartedAtMs: {
+                        ...base.questionStartedAtMs,
+                        [questionId]: now,
+                      },
+                    };
+                  }
+                  return base;
                 });
-              }}
-              onHostReaction={(isCorrect) => {
-                if (isPreviewMode) {
-                  setPreviewHostOverride({
-                    text: isCorrect
-                      ? 'Luar biasa! Jawaban Anda benar dan poin kecepatan sudah ditambahkan!'
-                      : 'Belum tepat. Jangan menyerah, masih ada kesempatan berikutnya!',
-                    expression: isCorrect ? 'celebrating' : 'encouraging',
-                  });
+                return;
+              }
+
+              const targetQuizId =
+                session?.activeQuizId || activeQuizSet?.id || activeQuizQuestions[0]?.quizId;
+              if (!targetQuizId) return;
+              const res = await startParticipantQuizAttempt({
+                eventId: activeEvent.id,
+                quizId: targetQuizId,
+                participantId: selectedParticipant.id,
+                questionId,
+              });
+              setMyQuizAttempt(res.attempt);
+            }}
+            isPreviewMode={isPreviewMode}
+            previewQuestionsMeta={isPreviewMode ? DEMO_QUESTIONS : undefined}
+            onPreviewAnswerRecorded={(ans) => {
+              setQuizAnswers((prev) => [...prev, ans]);
+              setLeaderboard((prev) => {
+                const found = prev.find((l) => l.participantId === selectedParticipant.id);
+                if (found) {
+                  return prev.map((l) =>
+                    l.participantId === selectedParticipant.id
+                      ? {
+                          ...l,
+                          quizPoints: l.quizPoints + ans.totalPoints,
+                          speedBonusTotal: l.speedBonusTotal + ans.speedBonus,
+                          totalPoints: l.totalPoints + ans.totalPoints,
+                        }
+                      : l
+                  );
                 }
-              }}
-            />
-          </div>
+                return [
+                  ...prev,
+                  {
+                    id: `demo-lb-${selectedParticipant.id}`,
+                    eventId: activeEvent.id,
+                    participantId: selectedParticipant.id,
+                    fullName: selectedParticipant.fullName,
+                    institution: selectedParticipant.institution,
+                    quizPoints: ans.totalPoints,
+                    speedBonusTotal: ans.speedBonus,
+                    gamePoints: 0,
+                    totalPoints: ans.totalPoints,
+                  },
+                ];
+              });
+            }}
+            onHostReaction={(isCorrect) => {
+              if (isPreviewMode) {
+                setPreviewHostOverride({
+                  text: isCorrect
+                    ? 'Luar biasa! Jawaban Anda benar dan poin kecepatan sudah ditambahkan!'
+                    : 'Belum tepat. Jangan menyerah, masih ada kesempatan berikutnya!',
+                  expression: isCorrect ? 'celebrating' : 'encouraging',
+                });
+              }
+            }}
+          />
         )}
 
         {currentMode === 'game' && (

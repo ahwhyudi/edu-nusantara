@@ -9,6 +9,8 @@ export interface QuizGradeInput {
   speedFormula: SpeedFormula;
   durationSeconds: number;
   responseMs: number;
+  sessionDurationSeconds?: number;
+  sessionElapsedMs?: number;
 }
 
 export interface QuizGradeResult {
@@ -73,8 +75,15 @@ export function calculateSpeedBonus(
 }
 
 export function gradeQuizSubmission(input: QuizGradeInput): QuizGradeResult {
-  const maxDurationMs = input.durationSeconds * 1000 + 1500; // 1.5s network grace buffer
-  const isWithinTime = input.responseMs >= 0 && input.responseMs <= maxDurationMs;
+  const useSessionLimit =
+    typeof input.sessionDurationSeconds === 'number' &&
+    input.sessionDurationSeconds > 0 &&
+    typeof input.sessionElapsedMs === 'number';
+
+  const isWithinTime = useSessionLimit
+    ? input.sessionElapsedMs! >= 0 &&
+      input.sessionElapsedMs! <= input.sessionDurationSeconds! * 1000 + 2000
+    : input.responseMs >= 0 && input.responseMs <= input.durationSeconds * 1000 + 1500;
 
   if (!isWithinTime) {
     return {

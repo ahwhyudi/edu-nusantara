@@ -13,7 +13,16 @@ class Quiz extends Model
         'title',
         'description',
         'speed_formula',
+        'duration_mode',
+        'session_duration_seconds',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'session_duration_seconds' => 'integer',
+        ];
+    }
 
     public function event(): BelongsTo
     {

@@ -109,6 +109,8 @@ export const DEMO_QUIZ_SET: QuizSet = {
   title: 'Kuis Simulasi Pedagogi & Komputasi',
   description: 'Kuis uji coba dengan penilaian server-side & bonus kecepatan.',
   speedFormula: 'linear',
+  durationMode: 'per_question',
+  sessionDurationSeconds: 300,
 };
 
 export const DEMO_QUESTIONS: Array<QuizQuestion & { correctAnswer: string; explanation: string }> = [
@@ -166,6 +168,9 @@ export const DEMO_SESSION: LiveSession = {
   activeQuizId: DEMO_QUIZ_SET.id,
   activeQuestionId: DEMO_QUESTIONS[0].id,
   quizState: 'idle',
+  quizSimultaneous: true,
+  quizDurationMode: 'per_question',
+  quizSessionDurationSeconds: 300,
   activeGameLevelId: 'level-1',
   gameState: 'open',
   leaderboardVisible: true,

@@ -808,6 +808,7 @@ export function AdminDashboard({
                   session={session}
                   participants={participants}
                   slides={slides}
+                  quizzes={quizzes}
                   questions={questions}
                   questionKeys={questionKeys}
                   quizAnswers={quizAnswers}
@@ -912,4 +913,3 @@ export function AdminDashboard({
     </div>
   );
 }
-  

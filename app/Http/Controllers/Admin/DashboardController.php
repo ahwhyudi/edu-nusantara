@@ -114,7 +114,10 @@ class DashboardController extends Controller
             'active_slide_index' => ['nullable', 'integer', 'min:0'],
             'active_quiz_id' => ['nullable', 'integer'],
             'active_question_id' => ['nullable', 'integer'],
-            'quiz_state' => ['nullable', 'in:idle,countdown,open,closed'],
+            'quiz_state' => ['nullable', 'in:idle,countdown,open,paused,closed'],
+            'quiz_simultaneous' => ['nullable', 'boolean'],
+            'quiz_duration_mode' => ['nullable', 'in:per_question,per_session'],
+            'quiz_session_duration_seconds' => ['nullable', 'integer', 'min:30', 'max:7200'],
             'active_game_level_id' => ['nullable', 'string', 'max:40'],
             'game_state' => ['nullable', 'in:idle,open,closed'],
             'leaderboard_visible' => ['nullable', 'boolean'],
@@ -151,13 +154,26 @@ class DashboardController extends Controller
             unset($data['step_slide']);
         }
 
-        if (($data['quiz_state'] ?? null) === 'open') {
-            $data['quiz_started_at_ms'] = (int) round(microtime(true) * 1000);
-            $data['quiz_challenge_token'] = Str::random(24);
+        if (($data['quiz_state'] ?? null) === 'paused') {
+            $data['quiz_paused_at_ms'] = (int) round(microtime(true) * 1000);
             $data['mode'] = 'quiz';
+        } elseif (($data['quiz_state'] ?? null) === 'open') {
+            $nowMs = (int) round(microtime(true) * 1000);
+            if ($session->quiz_state === 'paused') {
+                $pausedDelta = $session->quiz_paused_at_ms ? max(0, $nowMs - (int) $session->quiz_paused_at_ms) : 0;
+                $data['quiz_started_at_ms'] = (int) ($session->quiz_started_at_ms ?: $nowMs) + $pausedDelta;
+                $data['quiz_challenge_token'] = $session->quiz_challenge_token ?: Str::random(24);
+            } else {
+                $data['quiz_started_at_ms'] = $nowMs;
+                $data['quiz_challenge_token'] = Str::random(24);
+            }
+            $data['quiz_paused_at_ms'] = null;
+            $data['mode'] = 'quiz';
+        } elseif (in_array($data['quiz_state'] ?? null, ['idle', 'closed'], true)) {
+            $data['quiz_paused_at_ms'] = null;
         }
 
-        foreach (['leaderboard_visible', 'hide_scores_temporarily', 'music_enabled', 'sfx_enabled'] as $boolField) {
+        foreach (['quiz_simultaneous', 'leaderboard_visible', 'hide_scores_temporarily', 'music_enabled', 'sfx_enabled'] as $boolField) {
             if ($request->has($boolField)) {
                 $data[$boolField] = $request->boolean($boolField);
             }

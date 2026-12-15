@@ -12,6 +12,7 @@ import type {
   LeaderboardEntry,
   LiveSession,
   Participant,
+  ParticipantQuizAttempt,
   ParticipantSession,
   PresentationDeck,
   PresentationSlide,
@@ -103,6 +104,7 @@ export const DEFAULT_AUDIO_SLOTS: Array<{ slot: AudioSlot; title: string }> = [
 interface RoomCachePayload {
   unchanged?: boolean;
   version?: number;
+  serverNowMs?: number;
   participants?: Participant[];
   session?: LiveSession | null;
   slides?: PresentationSlide[];
@@ -115,6 +117,7 @@ interface RoomCachePayload {
   gameResults?: GameResult[];
   myGameResults?: GameResult[];
   myQuizAnswers?: QuizAnswer[];
+  myQuizAttempt?: ParticipantQuizAttempt | null;
   leaderboard?: LeaderboardEntry[];
   dialogs?: CharacterDialog[];
   audioAssets?: AudioAsset[];
@@ -807,6 +810,21 @@ export async function createQuizSet(input: Omit<QuizSet, 'id' | 'createdAt'>): P
   return res.id;
 }
 
+export async function updateQuizSet(
+  input: Pick<QuizSet, 'id' | 'eventId'> &
+    Partial<Pick<QuizSet, 'title' | 'description' | 'speedFormula' | 'durationMode' | 'sessionDurationSeconds'>>
+): Promise<QuizSet> {
+  const res = await apiFetch<{ id: string; quiz: QuizSet }>(
+    `/app-api/admin/events/${input.eventId}/quizzes`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }
+  );
+  refreshEventHub(input.eventId);
+  return res.quiz;
+}
+
 export async function saveQuizQuestion(
   question: Omit<QuizQuestion, 'id' | 'createdAt'>,
   correctAnswer: string,
@@ -837,6 +855,44 @@ export function subscribeQuestionAnswers(eventId: string, cb: (answers: QuizAnsw
   return subscribeHub(eventId, null, (d) => {
     if (d.quizAnswers) cb(d.quizAnswers);
   });
+}
+
+export function subscribeParticipantQuizAnswers(
+  eventId: string,
+  participantId: string,
+  cb: (answers: QuizAnswer[]) => void
+): () => void {
+  return subscribeHub(eventId, participantId, (d) => {
+    const list = d.myQuizAnswers || d.quizAnswers || [];
+    cb(list.filter((a) => a.participantId === participantId));
+  });
+}
+
+export function subscribeMyQuizAttempt(
+  eventId: string,
+  participantId: string,
+  cb: (attempt: ParticipantQuizAttempt | null) => void
+): () => void {
+  return subscribeHub(eventId, participantId, (d) => {
+    if ('myQuizAttempt' in d) {
+      cb(d.myQuizAttempt ?? null);
+    }
+  });
+}
+
+export async function startParticipantQuizAttempt(params: {
+  eventId: string;
+  quizId: string;
+  participantId: string;
+  questionId?: string;
+}): Promise<{ attempt: ParticipantQuizAttempt; serverNowMs: number }> {
+  return apiFetch<{ attempt: ParticipantQuizAttempt; serverNowMs: number }>(
+    '/app-api/participant/quiz/start',
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }
+  );
 }
 
 export function subscribeParticipantQuestionAnswer(
