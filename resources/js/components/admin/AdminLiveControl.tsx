@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -8,6 +7,7 @@ import {
   EyeOff,
   Gamepad2,
   HelpCircle,
+  Lock,
   MonitorPlay,
   Pause,
   Play,
@@ -35,7 +35,13 @@ import type {
 import { canResetLeaderboard } from '../../shared/adminAuth';
 import { CODING_LEVELS } from '../../shared/codingGameEngine';
 import { resolveActiveSlide } from '../../shared/presentationHelpers';
-import { pushSlideLive, resetEventLeaderboard, updateLiveSession } from '../../lib/firestoreService';
+import {
+  pushSlideLive,
+  resetEventLeaderboard,
+  restartEventQuiz,
+  updateLiveSession,
+  updateQuizSet,
+} from '../../lib/firestoreService';
 import { apiFetch } from '../../lib/firebase';
 import { useFeedback } from '../ui/FeedbackProvider';
 
@@ -52,6 +58,14 @@ interface AdminLiveControlProps {
   quizAnswers: QuizAnswer[];
   leaderboard: LeaderboardEntry[];
   onOpenPresenterMode?: () => void;
+}
+
+function formatSecLabel(sec: number): string {
+  const clean = Math.max(0, Math.round(sec));
+  if (clean < 60) return `${clean} dtk`;
+  const m = Math.floor(clean / 60);
+  const s = clean % 60;
+  return s > 0 ? `${m} mnt ${s} dtk` : `${m} menit`;
 }
 
 export function AdminLiveControl({
@@ -78,50 +92,36 @@ export function AdminLiveControl({
   );
 
   useEffect(() => {
-    if (session?.activeQuizId && quizzes.some((q) => q.id === session.activeQuizId)) {
-      setSelectedQuizId(session.activeQuizId);
-      return;
+    const valid =
+      (selectedQuizId && quizzes.some((qz) => qz.id === selectedQuizId)) ||
+      (selectedQuizId && questions.some((q) => q.quizId === selectedQuizId));
+    if (!valid) {
+      setSelectedQuizId(session?.activeQuizId || quizzes[0]?.id || questions[0]?.quizId || '');
     }
-    if (selectedQuizId && (quizzes.some((q) => q.id === selectedQuizId) || questions.some((q) => q.quizId === selectedQuizId))) {
-      return;
-    }
-    const fallback = quizzes[0]?.id || questions[0]?.quizId || '';
-    if (fallback !== selectedQuizId) {
-      setSelectedQuizId(fallback);
-    }
-  }, [session?.activeQuizId, quizzes, questions, selectedQuizId]);
+  }, [quizzes, questions, selectedQuizId, session?.activeQuizId]);
 
-  const activeQuizSet = useMemo(
+  const activeQuiz = useMemo(
     () => quizzes.find((qz) => qz.id === selectedQuizId) ?? quizzes[0] ?? null,
     [quizzes, selectedQuizId]
   );
 
-  const [simultaneous, setSimultaneous] = useState<boolean>(
-    () => session?.quizSimultaneous !== false
-  );
-  const [durationMode, setDurationMode] = useState<QuizDurationMode>(
-    () => session?.quizDurationMode || activeQuizSet?.durationMode || 'per_question'
-  );
-  const [sessionDurationMinutes, setSessionDurationMinutes] = useState<number>(() => {
-    const secs = session?.quizSessionDurationSeconds ?? activeQuizSet?.sessionDurationSeconds ?? 300;
-    return Math.max(1, Math.round(secs / 60));
-  });
+  const quizQuestions = useMemo(() => {
+    if (!selectedQuizId) return questions;
+    return questions
+      .filter((q) => q.quizId === selectedQuizId)
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+  }, [questions, selectedQuizId]);
+
+  const syncImmediate = session?.quizSyncImmediate !== false;
+  const durationMode: QuizDurationMode =
+    session?.quizDurationMode || activeQuiz?.durationMode || 'per_question';
+  const defaultSessionSec =
+    session?.quizSessionDurationSeconds || activeQuiz?.sessionDurationSeconds || 300;
+  const [sessionDurationInput, setSessionDurationInput] = useState<number>(defaultSessionSec);
 
   useEffect(() => {
-    if (typeof session?.quizSimultaneous === 'boolean') {
-      setSimultaneous(session.quizSimultaneous);
-    }
-  }, [session?.quizSimultaneous]);
-
-  useEffect(() => {
-    const resolvedMode = session?.quizDurationMode || activeQuizSet?.durationMode || 'per_question';
-    setDurationMode(resolvedMode);
-  }, [session?.quizDurationMode, activeQuizSet?.durationMode]);
-
-  useEffect(() => {
-    const secs = session?.quizSessionDurationSeconds ?? activeQuizSet?.sessionDurationSeconds ?? 300;
-    setSessionDurationMinutes(Math.max(1, Math.round(secs / 60)));
-  }, [session?.quizSessionDurationSeconds, activeQuizSet?.sessionDurationSeconds]);
+    setSessionDurationInput(defaultSessionSec);
+  }, [defaultSessionSec]);
 
   const onlineCount = useMemo(
     () => participants.filter((p) => p.isOnline).length,
@@ -133,25 +133,24 @@ export function AdminLiveControl({
     session?.activeSlideIndex
   );
 
-  const quizQuestions = useMemo(() => {
-    const filtered = selectedQuizId
-      ? questions.filter((q) => q.quizId === selectedQuizId)
-      : questions;
-    return [...filtered].sort((a, b) => a.orderIndex - b.orderIndex);
-  }, [questions, selectedQuizId]);
-
-  const { activeQuizAnswers, totalCorrectCount, totalPerQuestionSeconds } = useMemo(() => {
+  const quizProgressStats = useMemo(() => {
     const qIds = new Set(quizQuestions.map((q) => q.id));
-    const answers = quizAnswers.filter((a) => qIds.has(a.questionId));
-    let correct = 0;
-    for (const a of answers) {
-      if (a.isCorrect) correct += 1;
+    const relevantAnswers = quizAnswers.filter((a) => qIds.has(a.questionId));
+    const uniqueParticipants = new Set(relevantAnswers.map((a) => a.participantId));
+    let correctTotal = 0;
+    const perQuestion = new Map<string, { total: number; correct: number }>();
+    for (const a of relevantAnswers) {
+      if (a.isCorrect) correctTotal += 1;
+      const cur = perQuestion.get(a.questionId) ?? { total: 0, correct: 0 };
+      cur.total += 1;
+      if (a.isCorrect) cur.correct += 1;
+      perQuestion.set(a.questionId, cur);
     }
-    const sumSeconds = quizQuestions.reduce((acc, q) => acc + (q.durationSeconds || 20), 0);
     return {
-      activeQuizAnswers: answers,
-      totalCorrectCount: correct,
-      totalPerQuestionSeconds: sumSeconds,
+      totalAnswers: relevantAnswers.length,
+      correctTotal,
+      participantCount: uniqueParticipants.size,
+      perQuestion,
     };
   }, [quizQuestions, quizAnswers]);
 
@@ -200,69 +199,70 @@ export function AdminLiveControl({
     }
   };
 
-  const handleToggleSimultaneous = async () => {
-    const nextVal = !simultaneous;
-    setSimultaneous(nextVal);
-    try {
-      await updateLiveSession(event.id, { quizSimultaneous: nextVal });
-      notifyInfo(
-        nextVal ? 'Skema Serentak Diaktifkan' : 'Skema Mulai Saat Peserta Masuk Diaktifkan',
-        nextVal
-          ? 'Seluruh peserta langsung memulai hitungan waktu saat kuis dimulai pemateri.'
-          : 'Waktu pengerjaan baru dimulai ketika masing-masing peserta masuk ke halaman kuis.'
-      );
-    } catch (err) {
-      setSimultaneous(!nextVal);
-      notifyError(
-        'Gagal Mengubah Skema Mulai',
-        err instanceof Error ? err.message : 'Periksa koneksi internet Anda.'
-      );
-    }
-  };
-
-  const handleChangeDurationMode = async (nextMode: QuizDurationMode) => {
-    const prevMode = durationMode;
-    setDurationMode(nextMode);
-    const secs = Math.max(1, Math.min(180, sessionDurationMinutes)) * 60;
+  const handleToggleSyncImmediate = async (nextSyncImmediate: boolean) => {
+    setBusy(true);
     try {
       await updateLiveSession(event.id, {
-        quizDurationMode: nextMode,
-        quizSessionDurationSeconds: secs,
+        quizSyncImmediate: nextSyncImmediate,
       });
       notifyInfo(
-        nextMode === 'per_session' ? 'Durasi Seluruh Sesi Aktif' : 'Durasi Per Soal Aktif',
-        nextMode === 'per_session'
-          ? `Total batas waktu sesi diatur ke ${Math.round(secs / 60)} menit untuk semua soal.`
-          : 'Waktu menjawab dihitung berdasarkan durasi masing-masing soal.'
+        nextSyncImmediate
+          ? 'Skema: Kerjakan Saat Itu Juga (Serentak)'
+          : 'Skema: Mulai Saat Peserta Masuk',
+        nextSyncImmediate
+          ? 'Seluruh peserta langsung memulai batas waktu saat kuis dimulai admin.'
+          : 'Batas waktu soal baru berjalan ketika masing-masing peserta login / masuk ruang kuis.'
       );
     } catch (err) {
-      setDurationMode(prevMode);
       notifyError(
-        'Gagal Mengubah Mode Durasi',
-        err instanceof Error ? err.message : 'Periksa koneksi internet Anda.'
-      );
-    }
-  };
-
-  const handleUpdateSessionMinutes = async (mins: number) => {
-    const clamped = Math.max(1, Math.min(180, Math.round(mins) || 1));
-    setSessionDurationMinutes(clamped);
-    try {
-      await updateLiveSession(event.id, {
-        quizDurationMode: durationMode,
-        quizSessionDurationSeconds: clamped * 60,
-      });
-    } catch (err) {
-      notifyError(
-        'Gagal Menyimpan Durasi Sesi',
+        'Gagal Mengubah Skema Pengerjaan',
         err instanceof Error ? err.message : 'Coba lagi.'
       );
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleStartQuiz = async () => {
+  const handleChangeDurationMode = async (
+    nextDurationMode: QuizDurationMode,
+    nextSeconds?: number
+  ) => {
+    const cleanSeconds = Math.max(
+      10,
+      Math.min(7200, Math.round(nextSeconds ?? sessionDurationInput ?? 300))
+    );
+    setSessionDurationInput(cleanSeconds);
+    setBusy(true);
+    try {
+      await updateLiveSession(event.id, {
+        quizDurationMode: nextDurationMode,
+        quizSessionDurationSeconds: cleanSeconds,
+      });
+      if (activeQuiz) {
+        await updateQuizSet(activeQuiz.id, event.id, {
+          durationMode: nextDurationMode,
+          sessionDurationSeconds: cleanSeconds,
+        });
+      }
+      notifySuccess(
+        'Mode Durasi Diperbarui',
+        nextDurationMode === 'per_session'
+          ? `Durasi seluruh sesi ditetapkan ${formatSecLabel(cleanSeconds)} untuk semua soal.`
+          : 'Durasi dihitung per masing-masing soal.'
+      );
+    } catch (err) {
+      notifyError(
+        'Gagal Mengubah Durasi Kuis',
+        err instanceof Error ? err.message : 'Coba lagi.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartOrResumeQuiz = async () => {
     if (quizQuestions.length === 0) {
-      notifyError('Belum Ada Soal', 'Tambahkan minimal 1 soal pada paket kuis ini sebelum memulai.');
+      notifyError('Belum Ada Soal', 'Tambahkan minimal 1 soal pada paket kuis sebelum memulai.');
       return;
     }
 
@@ -270,72 +270,74 @@ export function AdminLiveControl({
     if (missingKey) {
       notifyError(
         'Kunci Jawaban Belum Lengkap',
-        `Soal "${missingKey.prompt.slice(0, 50)}..." belum memiliki kunci jawaban.`
+        `Soal "${missingKey.prompt.slice(0, 50)}" belum memiliki kunci jawaban.`
       );
       return;
     }
 
-    const resolvedQuizId = activeQuizSet?.id || quizQuestions[0].quizId;
-    const isResumingPaused =
-      session?.quizState === 'paused' && session?.activeQuizId === resolvedQuizId;
-    const sessionSecs = Math.max(1, Math.min(180, sessionDurationMinutes)) * 60;
+    const targetQuizId = selectedQuizId || quizQuestions[0].quizId;
+    const isResuming =
+      session?.quizState === 'paused' &&
+      (!session?.activeQuizId || session.activeQuizId === targetQuizId);
+    const cleanSessionSeconds = Math.max(
+      10,
+      Math.min(7200, Math.round(sessionDurationInput || defaultSessionSec || 300))
+    );
 
     setBusy(true);
     try {
-      if (isResumingPaused) {
+      if (isResuming) {
         await updateLiveSession(event.id, {
           mode: 'quiz',
           sessionStatus: 'live',
+          activeQuizId: targetQuizId,
           quizState: 'open',
-          quizSimultaneous: simultaneous,
-          quizDurationMode: durationMode,
-          quizSessionDurationSeconds: sessionSecs,
           musicTrack: 'quiz',
+          hostSpeaker: 'both',
+          hostExpression: 'encouraging',
+          hostDialogText: 'Kuis dilanjutkan! Silakan selesaikan soal Anda!',
         });
-        notifySuccess(
-          'Kuis Dilanjutkan',
-          'Peserta dapat kembali mengerjakan dan melanjutkan soal secara mandiri.'
+        notifySuccess('Kuis Dilanjutkan', 'Peserta dapat kembali mengerjakan soal.');
+      } else {
+        const sealed = await apiFetch<{ challengeToken: string; startedAtMs: number }>(
+          '/app-api/quiz/seal',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              eventId: event.id,
+              quizId: targetQuizId,
+              countdownSeconds: syncImmediate ? 3 : 0,
+            }),
+          }
         );
-        return;
+
+        await updateLiveSession(event.id, {
+          mode: 'quiz',
+          sessionStatus: 'live',
+          activeQuizId: targetQuizId,
+          activeQuestionId: quizQuestions[0].id,
+          quizState: 'open',
+          quizStartedAtMs: sealed.startedAtMs,
+          quizChallengeToken: sealed.challengeToken,
+          quizSyncImmediate: syncImmediate,
+          quizDurationMode: durationMode,
+          quizSessionDurationSeconds: cleanSessionSeconds,
+          musicTrack: 'quiz',
+          hostSpeaker: 'both',
+          hostExpression: 'encouraging',
+          hostDialogText: syncImmediate
+            ? 'Kuis dimulai serentak! Jawab soal lalu tekan Soal Selanjutnya untuk lanjut mandiri!'
+            : 'Kuis dibuka! Waktu pengerjaan dimulai saat Anda masuk ke ruang kuis!',
+          restartQuiz: true,
+        } as Partial<LiveSession>);
+
+        notifySuccess(
+          'Kuis Dimulai',
+          syncImmediate
+            ? `${quizQuestions.length} soal dibuka serentak (${durationMode === 'per_session' ? `Sesi ${formatSecLabel(cleanSessionSeconds)}` : 'Durasi per soal'}).`
+            : `${quizQuestions.length} soal dibuka — waktu dimulai saat peserta masuk.`
+        );
       }
-
-      const sealed = await apiFetch<{ challengeToken: string; startedAtMs: number }>(
-        '/app-api/quiz/seal',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            eventId: event.id,
-            quizId: resolvedQuizId,
-            questionId: quizQuestions[0]?.id,
-            countdownSeconds: simultaneous ? 3 : 0,
-          }),
-        }
-      );
-
-      await updateLiveSession(event.id, {
-        mode: 'quiz',
-        sessionStatus: 'live',
-        activeQuizId: resolvedQuizId,
-        activeQuestionId: quizQuestions[0]?.id,
-        quizState: 'open',
-        quizStartedAtMs: sealed.startedAtMs,
-        quizChallengeToken: sealed.challengeToken,
-        quizSimultaneous: simultaneous,
-        quizDurationMode: durationMode,
-        quizSessionDurationSeconds: sessionSecs,
-        musicTrack: 'quiz',
-        hostSpeaker: 'both',
-        hostExpression: 'encouraging',
-        hostDialogText: simultaneous
-          ? 'Kuis dimulai serentak! Kerjakan seluruh soal dengan cepat dan tepat!'
-          : 'Kuis telah dibuka! Silakan masuk dan selesaikan soal sesuai kecepatan Anda!',
-      });
-      notifySuccess(
-        'Kuis Live Dimulai',
-        simultaneous
-          ? `Seluruh ${quizQuestions.length} soal dibuka serentak (${durationMode === 'per_session' ? `${sessionDurationMinutes} menit sesi` : 'durasi per soal'}).`
-          : `Kuis dibuka dengan timer per peserta saat login (${quizQuestions.length} soal).`
-      );
     } catch (err) {
       notifyError(
         'Gagal Memulai Kuis',
@@ -352,13 +354,10 @@ export function AdminLiveControl({
       await updateLiveSession(event.id, { quizState: 'paused' });
       notifyInfo(
         'Kuis Dihentikan Sementara',
-        'Pengiriman jawaban ditahan sementara hingga Anda menekan Mulai / Lanjutkan.'
+        'Peserta tidak dapat mengirim jawaban sampai Anda menekan Mulai / Lanjutkan.'
       );
     } catch (err) {
-      notifyError(
-        'Gagal Menghentikan Kuis',
-        err instanceof Error ? err.message : 'Tidak dapat mengubah status kuis.'
-      );
+      notifyError('Gagal Menghentikan Kuis', err instanceof Error ? err.message : 'Coba lagi.');
     } finally {
       setBusy(false);
     }
@@ -370,12 +369,62 @@ export function AdminLiveControl({
       await updateLiveSession(event.id, { quizState: 'closed' });
       notifyInfo(
         'Kuis Ditutup',
-        'Sesi kuis selesai. Peserta kini melihat ringkasan hasil dan pembahasan soal.'
+        'Sesi kuis telah ditutup. Peserta kini melihat ringkasan hasil dan pembahasan.'
+      );
+    } catch (err) {
+      notifyError('Gagal Menutup Kuis', err instanceof Error ? err.message : 'Coba lagi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestartQuiz = async () => {
+    if (quizQuestions.length === 0) {
+      notifyError('Belum Ada Soal', 'Tambahkan minimal 1 soal pada paket kuis sebelum memulai ulang.');
+      return;
+    }
+
+    const missingKey = quizQuestions.find((q) => !questionKeys[q.id]);
+    if (missingKey) {
+      notifyError(
+        'Kunci Jawaban Belum Lengkap',
+        `Soal "${missingKey.prompt.slice(0, 50)}" belum memiliki kunci jawaban.`
+      );
+      return;
+    }
+
+    const targetQuizId = selectedQuizId || quizQuestions[0].quizId;
+    const quizTitle = activeQuiz?.title || 'aktif';
+    const ok = await confirm({
+      tone: 'warning',
+      title: 'Mulai Ulang Kuis?',
+      message: `Seluruh jawaban peserta pada paket kuis "${quizTitle}" akan dikosongkan dan timer direset agar semua peserta dapat menjawab lagi dari soal pertama.`,
+      confirmLabel: 'Ya, Mulai Ulang',
+      cancelLabel: 'Batal',
+    });
+    if (!ok) return;
+
+    const cleanSessionSeconds = Math.max(
+      10,
+      Math.min(7200, Math.round(sessionDurationInput || defaultSessionSec || 300))
+    );
+
+    setBusy(true);
+    try {
+      await restartEventQuiz(event.id, {
+        quizId: targetQuizId,
+        syncImmediate,
+        durationMode,
+        sessionDurationSeconds: cleanSessionSeconds,
+      });
+      notifySuccess(
+        'Kuis Dimulai Ulang',
+        'Jawaban sebelumnya telah dikosongkan. Semua peserta kini dapat menjawab kembali dari soal #1.'
       );
     } catch (err) {
       notifyError(
-        'Gagal Menutup Kuis',
-        err instanceof Error ? err.message : 'Tidak dapat menutup sesi kuis.'
+        'Gagal Memulai Ulang Kuis',
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat memulai ulang kuis.'
       );
     } finally {
       setBusy(false);
@@ -428,17 +477,28 @@ export function AdminLiveControl({
     }
   };
 
-  const quizState = session?.quizState ?? 'idle';
-  const isQuizOpen = session?.mode === 'quiz' && (quizState === 'open' || quizState === 'countdown');
-  const isQuizPaused = quizState === 'paused';
-  const isQuizClosed = quizState === 'closed';
+  const quizStatusBadge = (() => {
+    if (session?.mode === 'quiz' && session?.quizState === 'open') {
+      return { label: 'Sedang Berjalan', cls: 'bg-emerald-100 text-emerald-800' };
+    }
+    if (session?.quizState === 'paused') {
+      return { label: 'Berhenti Sementara', cls: 'bg-amber-100 text-amber-900' };
+    }
+    if (session?.quizState === 'closed') {
+      return { label: 'Kuis Ditutup', cls: 'bg-slate-200 text-slate-700' };
+    }
+    return { label: 'Siap Dimulai', cls: 'bg-violet-50 text-violet-700' };
+  })();
+
+  const isQuizOpen = session?.quizState === 'open';
+  const isQuizPaused = session?.quizState === 'paused';
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold text-slate-900">Pusat Kendali Live</h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm text-slate-600 mt-1 break-words">
             Kegiatan: <span className="font-semibold text-slate-900">{event.title}</span> · Kode Akses:{' '}
             <span className="font-mono-nums font-bold text-violet-700">{event.accessCode}</span>
           </p>
@@ -486,7 +546,7 @@ export function AdminLiveControl({
       </div>
 
       {/* Mode Switcher */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
         <div className="text-xs font-semibold text-slate-500 mb-3">
           Layar Aktif Seluruh Peserta (Real-Time Sync)
         </div>
@@ -523,16 +583,16 @@ export function AdminLiveControl({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Presentation Live Controls */}
-        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+        <div className="lg:col-span-6 min-w-0 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-bold text-slate-900">Kendali Presentasi</h2>
             {onOpenPresenterMode && (
               <button
                 type="button"
                 onClick={onOpenPresenterMode}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-50 border border-violet-200 text-xs font-semibold text-violet-700 hover:bg-violet-100"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-50 border border-violet-200 text-xs font-semibold text-violet-700 hover:bg-violet-100 shrink-0"
               >
                 <MonitorPlay className="w-3.5 h-3.5" />
                 Mode Pemateri
@@ -547,25 +607,25 @@ export function AdminLiveControl({
                 <div className="text-xs text-slate-500">
                   Slide Aktif ({activeSlideIndex + 1}/{slides.length})
                 </div>
-                <div className="text-sm font-bold text-slate-900 mt-0.5">
+                <div className="text-sm font-bold text-slate-900 mt-0.5 break-words">
                   {currentSlide?.title}
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   disabled={activeSlideIndex <= 0}
                   onClick={() => handleGoSlide(activeSlideIndex - 1)}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                 >
-                  <ChevronLeft className="w-4 h-4" />
+                  <ChevronLeft className="w-4 h-4 shrink-0" />
                   Slide Sebelumnya
                 </button>
                 <button
                   type="button"
                   onClick={() => handleGoSlide(activeSlideIndex)}
-                  className="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
+                  className="w-full px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700"
                 >
                   Tayangkan
                 </button>
@@ -573,57 +633,59 @@ export function AdminLiveControl({
                   type="button"
                   disabled={activeSlideIndex >= slides.length - 1}
                   onClick={() => handleGoSlide(activeSlideIndex + 1)}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
                 >
                   Slide Berikutnya
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronRight className="w-4 h-4 shrink-0" />
                 </button>
               </div>
             </>
           )}
         </div>
 
-        {/* Quiz Live Controls (Start / Stop / Close + Timing & Duration Schemes) */}
-        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-slate-900">Kendali Kuis Real-Time</h2>
-            <span
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
-                isQuizOpen
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : isQuizPaused
-                  ? 'bg-amber-100 text-amber-900'
-                  : isQuizClosed
-                  ? 'bg-slate-200 text-slate-700'
-                  : 'bg-violet-50 text-violet-700'
-              }`}
-            >
-              {isQuizOpen
-                ? 'Kuis Berlangsung'
-                : isQuizPaused
-                ? 'Dihentikan Sementara'
-                : isQuizClosed
-                ? 'Kuis Ditutup'
-                : 'Siap Dimulai'}
+        {/* Quiz Live Controls (Start / Stop / Close + Timing Scheme + Duration Mode) */}
+        <div className="lg:col-span-6 min-w-0 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-slate-900">Pusat Kendali Kuis</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Peserta melanjutkan soal secara mandiri setelah menjawab.
+              </p>
+            </div>
+            <span className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 ${quizStatusBadge.cls}`}>
+              {quizStatusBadge.label}
             </span>
           </div>
 
-          {quizQuestions.length === 0 && quizzes.length === 0 ? (
-            <p className="text-xs text-slate-500">Belum ada paket atau soal kuis di kegiatan ini.</p>
+          {quizzes.length === 0 && questions.length === 0 ? (
+            <p className="text-xs text-slate-500">Belum ada paket soal kuis di kegiatan ini.</p>
           ) : (
             <>
-              {/* Quiz Set Picker */}
+              {/* Select Active Quiz Set */}
               {quizzes.length > 0 && (
                 <div>
                   <label htmlFor="live-quiz-select" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Paket Kuis Aktif
+                    Paket Kuis Aktif ({quizQuestions.length} Soal)
                   </label>
                   <select
                     id="live-quiz-select"
                     value={selectedQuizId}
                     disabled={busy || isQuizOpen}
-                    onChange={(e) => setSelectedQuizId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white disabled:bg-slate-50 disabled:text-slate-500"
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedQuizId(nextId);
+                      const targetQuiz = quizzes.find((qz) => qz.id === nextId);
+                      void updateLiveSession(event.id, {
+                        activeQuizId: nextId,
+                        ...(targetQuiz?.durationMode
+                          ? { quizDurationMode: targetQuiz.durationMode }
+                          : {}),
+                        ...(targetQuiz?.sessionDurationSeconds
+                          ? { quizSessionDurationSeconds: targetQuiz.sessionDurationSeconds }
+                          : {}),
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white disabled:opacity-60"
                   >
                     {quizzes.map((qz) => {
                       const count = questions.filter((q) => q.quizId === qz.id).length;
@@ -637,189 +699,212 @@ export function AdminLiveControl({
                 </div>
               )}
 
-              {/* Toggle Skema Mulai Kuis */}
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900">
-                    Skema Mulai Pengerjaan Kuis
+              {/* Toggle Scheme: Immediate Sync (true) vs On Participant Login (false) */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900">
+                      Skema Waktu Mulai Kuis
+                    </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      {syncImmediate
+                        ? 'Aktif (True): Semua peserta wajib mengerjakan saat kuis dimulai admin.'
+                        : 'Nonaktif (False): Soal hanya dimulai ketika masing-masing peserta baru masuk/login.'}
+                    </div>
                   </div>
-                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                    {simultaneous
-                      ? 'Aktif (Serentak): Semua peserta wajib langsung menjawab saat kuis dimulai pemateri.'
-                      : 'Nonaktif (Saat Peserta Masuk): Waktu kuis baru dimulai ketika masing-masing peserta login/membuka kuis.'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={simultaneous}
-                  aria-label="Skema mulai serentak saat ujian dimulai"
-                  disabled={busy}
-                  onClick={() => void handleToggleSimultaneous()}
-                  className="inline-flex items-center gap-2 shrink-0"
-                >
-                  <span
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                      simultaneous ? 'bg-violet-700' : 'bg-slate-300'
-                    }`}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={syncImmediate}
+                    aria-label="Toggle kerjakan serentak saat kuis dimulai"
+                    disabled={busy}
+                    onClick={() => void handleToggleSyncImmediate(!syncImmediate)}
+                    className="inline-flex items-center gap-2 shrink-0 self-start sm:self-center"
                   >
                     <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        simultaneous ? 'translate-x-6' : 'translate-x-1'
+                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                        syncImmediate ? 'bg-violet-700' : 'bg-slate-300'
                       }`}
-                    />
-                  </span>
-                  <span className="text-xs font-bold text-slate-800 w-16 text-left">
-                    {simultaneous ? 'Serentak' : 'Per Login'}
-                  </span>
-                </button>
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                          syncImmediate ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </span>
+                    <span className="text-xs font-semibold text-slate-800 whitespace-nowrap">
+                      {syncImmediate ? 'Saat Itu Juga' : 'Saat Masuk'}
+                    </span>
+                  </button>
+                </div>
               </div>
 
-              {/* Pilihan Mode Durasi (Per Soal / Seluruh Sesi) */}
+              {/* Duration Mode: Per Soal vs Seluruh Sesi */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                    <Clock className="w-3.5 h-3.5 text-violet-700" />
-                    Pengaturan Durasi Kuis
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-violet-700 shrink-0" />
+                      Pengaturan Durasi Kuis
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      {durationMode === 'per_session'
+                        ? `Satu timer total ${formatSecLabel(sessionDurationInput)} untuk seluruh soal.`
+                        : 'Timer mengikuti durasi masing-masing soal.'}
+                    </div>
                   </div>
-                  <div className="inline-flex rounded-lg bg-white p-0.5 border border-slate-200">
-                    {(
-                      [
-                        { id: 'per_question', label: 'Per Soal' },
-                        { id: 'per_session', label: 'Seluruh Sesi' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = durationMode === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleChangeDurationMode(opt.id)}
-                          className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-                            active
-                              ? 'bg-violet-700 text-white'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
+                  <div className="inline-flex rounded-xl border border-slate-200 p-1 bg-white shrink-0 self-start sm:self-auto">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleChangeDurationMode('per_question')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                        durationMode === 'per_question'
+                          ? 'bg-violet-700 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Per Soal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void handleChangeDurationMode('per_session', sessionDurationInput)
+                      }
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                        durationMode === 'per_session'
+                          ? 'bg-violet-700 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Seluruh Sesi
+                    </button>
                   </div>
                 </div>
 
-                {durationMode === 'per_session' ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/80">
-                    <div className="flex items-center gap-2">
-                      <label htmlFor="live-session-mins" className="text-xs font-medium text-slate-700">
-                        Total waktu seluruh soal:
-                      </label>
-                      <input
-                        id="live-session-mins"
-                        type="number"
-                        min={1}
-                        max={180}
-                        disabled={busy}
-                        value={sessionDurationMinutes}
-                        onChange={(e) => setSessionDurationMinutes(Math.max(1, Number(e.target.value) || 1))}
-                        onBlur={() => void handleUpdateSessionMinutes(sessionDurationMinutes)}
-                        className="w-16 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono-nums font-bold"
-                      />
-                      <span className="text-xs text-slate-600">menit</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      {[3, 5, 10, 15].map((preset) => (
+                {durationMode === 'per_session' && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-200/80">
+                    <label htmlFor="live-session-duration" className="text-[11px] font-semibold text-slate-700">
+                      Durasi Sesi (detik):
+                    </label>
+                    <input
+                      id="live-session-duration"
+                      type="number"
+                      min={10}
+                      max={7200}
+                      value={sessionDurationInput}
+                      onChange={(e) => setSessionDurationInput(Number(e.target.value))}
+                      className="w-24 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-mono-nums"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void handleChangeDurationMode('per_session', sessionDurationInput)
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-semibold hover:bg-slate-800"
+                    >
+                      Terapkan
+                    </button>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[60, 180, 300, 600].map((sec) => (
                         <button
-                          key={preset}
+                          key={sec}
                           type="button"
                           disabled={busy}
-                          onClick={() => void handleUpdateSessionMinutes(preset)}
+                          onClick={() => {
+                            setSessionDurationInput(sec);
+                            void handleChangeDurationMode('per_session', sec);
+                          }}
                           className={`px-2 py-1 rounded-md text-[11px] font-semibold border ${
-                            sessionDurationMinutes === preset
-                              ? 'bg-violet-100 border-violet-300 text-violet-800'
+                            sessionDurationInput === sec
+                              ? 'bg-violet-50 border-violet-300 text-violet-700'
                               : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
                           }`}
                         >
-                          {preset} mnt
+                          {sec / 60}m
                         </button>
                       ))}
                     </div>
                   </div>
-                ) : (
-                  <p className="text-[11px] text-slate-600">
-                    Timer berjalan otomatis untuk tiap soal sesuai durasi masing-masing ({quizQuestions.length} soal, akumulasi {totalPerQuestionSeconds} detik). Peserta berpindah soal secara mandiri lewat tombol <strong>Soal Selanjutnya</strong>.
-                  </p>
                 )}
               </div>
 
-              {/* 3 Main Actions Only: Mulai, Berhenti, Tutup */}
-              <div className="grid grid-cols-3 gap-2">
+              {/* Actions: Mulai, Berhenti, Tutup, Mulai Ulang */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <button
                   type="button"
-                  disabled={busy || isQuizOpen || quizQuestions.length === 0}
-                  onClick={() => void handleStartQuiz()}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800 disabled:opacity-45"
+                  disabled={busy || isQuizOpen}
+                  onClick={() => void handleStartOrResumeQuiz()}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800 disabled:opacity-40 whitespace-nowrap"
                 >
-                  <Play className="w-3.5 h-3.5" />
+                  <Play className="w-3.5 h-3.5 shrink-0" />
                   {isQuizPaused ? 'Lanjutkan' : 'Mulai'}
                 </button>
                 <button
                   type="button"
                   disabled={busy || !isQuizOpen}
                   onClick={() => void handlePauseQuiz()}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-amber-500 text-amber-950 text-xs font-semibold hover:bg-amber-600 disabled:opacity-45"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-amber-500 text-amber-950 text-xs font-semibold hover:bg-amber-600 disabled:opacity-40 whitespace-nowrap"
                 >
-                  <Pause className="w-3.5 h-3.5" />
+                  <Pause className="w-3.5 h-3.5 shrink-0" />
                   Berhenti
                 </button>
                 <button
                   type="button"
-                  disabled={busy || quizState === 'idle' || isQuizClosed}
+                  disabled={busy || (!isQuizOpen && !isQuizPaused)}
                   onClick={() => void handleCloseQuiz()}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 disabled:opacity-45"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
                 >
-                  <Square className="w-3.5 h-3.5" />
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
                   Tutup
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || quizQuestions.length === 0}
+                  onClick={() => void handleRestartQuiz()}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 disabled:opacity-40 whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  Mulai Ulang
                 </button>
               </div>
 
-              {/* Read-only Live Progress Summary across Questions */}
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
+              {/* Real-time Quiz Progress Summary */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-slate-600">
-                    Total Soal:{' '}
-                    <strong className="font-mono-nums text-slate-900">{quizQuestions.length}</strong>
-                  </span>
-                  <span className="text-slate-600">
-                    Jawaban Masuk:{' '}
+                    Peserta Menjawab:{' '}
                     <strong className="font-mono-nums text-slate-900">
-                      {activeQuizAnswers.length}
+                      {quizProgressStats.participantCount}
+                    </strong>
+                    {' · '}Total Jawaban:{' '}
+                    <strong className="font-mono-nums text-slate-900">
+                      {quizProgressStats.totalAnswers}
                     </strong>
                   </span>
                   <span className="text-emerald-700 font-semibold">
-                    Benar: <span className="font-mono-nums">{totalCorrectCount}</span>
+                    Benar: <span className="font-mono-nums">{quizProgressStats.correctTotal}</span>
                   </span>
                 </div>
-
                 {quizQuestions.length > 0 && (
-                  <div className="max-h-40 overflow-y-auto space-y-1.5 pt-2 border-t border-slate-200/80">
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto pt-1 border-t border-slate-200/80">
                     {quizQuestions.map((q, idx) => {
-                      const ansList = activeQuizAnswers.filter((a) => a.questionId === q.id);
-                      const rightCount = ansList.filter((a) => a.isCorrect).length;
+                      const stat = quizProgressStats.perQuestion.get(q.id) ?? {
+                        total: 0,
+                        correct: 0,
+                      };
                       return (
                         <div
                           key={q.id}
-                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs"
+                          className="flex items-center justify-between gap-2 text-[11px] bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/80"
                         >
-                          <div className="min-w-0 flex items-center gap-2">
-                            <span className="font-mono-nums font-bold text-violet-700 shrink-0">
-                              #{idx + 1}
-                            </span>
-                            <span className="truncate text-slate-800">{q.prompt}</span>
-                          </div>
-                          <span className="font-mono-nums text-[11px] text-slate-500 shrink-0">
-                            {ansList.length} jawab ({rightCount} benar)
+                          <span className="truncate text-slate-700 font-medium">
+                            <strong className="text-slate-900">#{idx + 1}</strong> {q.prompt}
+                          </span>
+                          <span className="font-mono-nums text-slate-600 shrink-0">
+                            {stat.total} jawab ({stat.correct} benar)
                           </span>
                         </div>
                       );
@@ -832,14 +917,14 @@ export function AdminLiveControl({
         </div>
 
         {/* Coding Game Live Controls */}
-        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+        <div className="lg:col-span-6 min-w-0 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
           <h2 className="text-base font-bold text-slate-900">Kendali Coding Game</h2>
           <div className="flex flex-col sm:flex-row gap-3">
             <select
               aria-label="Pilih level aktif coding game"
               value={selectedLevelId}
               onChange={(e) => setSelectedLevelId(e.target.value)}
-              className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
             >
               {CODING_LEVELS.map((l) => (
                 <option key={l.id} value={l.id}>
@@ -868,7 +953,7 @@ export function AdminLiveControl({
         </div>
 
         {/* Leaderboard Controls */}
-        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+        <div className="lg:col-span-6 min-w-0 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
           <h2 className="text-base font-bold text-slate-900">Kendali Live Leaderboard</h2>
           <div className="flex flex-wrap items-center gap-2">
             <button

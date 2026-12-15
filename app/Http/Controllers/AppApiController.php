@@ -10,6 +10,7 @@ use App\Models\GameResult;
 use App\Models\LeaderboardEntry;
 use App\Models\LiveSession;
 use App\Models\Participant;
+use App\Models\ParticipantQuizProgress;
 use App\Models\ParticipantSession;
 use App\Models\PresentationDeck;
 use App\Models\PresentationSlide;
@@ -21,16 +22,137 @@ use App\Models\User;
 use App\Services\CodingGameEngineService;
 use App\Services\PresentationProcessorService;
 use App\Services\QuizScoringService;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class AppApiController extends Controller
 {
+    private function ensureQuizSchemaReady(): void
+    {
+        static $checked = false;
+        if ($checked) {
+            return;
+        }
+        $checked = true;
+
+        try {
+            if (! Schema::hasColumn('quizzes', 'duration_mode') || ! Schema::hasColumn('quizzes', 'session_duration_seconds')) {
+                Schema::table('quizzes', function (Blueprint $table) {
+                    if (! Schema::hasColumn('quizzes', 'duration_mode')) {
+                        $table->string('duration_mode', 20)->default('per_question')->after('speed_formula');
+                    }
+                    if (! Schema::hasColumn('quizzes', 'session_duration_seconds')) {
+                        $table->unsignedInteger('session_duration_seconds')->default(180)->after('duration_mode');
+                    }
+                });
+            }
+
+            if (
+                ! Schema::hasColumn('live_sessions', 'quiz_paused_at_ms') ||
+                ! Schema::hasColumn('live_sessions', 'quiz_sync_immediate') ||
+                ! Schema::hasColumn('live_sessions', 'quiz_duration_mode') ||
+                ! Schema::hasColumn('live_sessions', 'quiz_session_duration_seconds')
+            ) {
+                Schema::table('live_sessions', function (Blueprint $table) {
+                    if (! Schema::hasColumn('live_sessions', 'quiz_paused_at_ms')) {
+                        $table->unsignedBigInteger('quiz_paused_at_ms')->nullable()->after('quiz_started_at_ms');
+                    }
+                    if (! Schema::hasColumn('live_sessions', 'quiz_sync_immediate')) {
+                        $table->boolean('quiz_sync_immediate')->default(true)->after('quiz_challenge_token');
+                    }
+                    if (! Schema::hasColumn('live_sessions', 'quiz_duration_mode')) {
+                        $table->string('quiz_duration_mode', 20)->default('per_question')->after('quiz_sync_immediate');
+                    }
+                    if (! Schema::hasColumn('live_sessions', 'quiz_session_duration_seconds')) {
+                        $table->unsignedInteger('quiz_session_duration_seconds')->default(180)->after('quiz_duration_mode');
+                    }
+                });
+
+                $driver = DB::getDriverName();
+                if (in_array($driver, ['mysql', 'mariadb'], true)) {
+                    DB::statement("ALTER TABLE live_sessions MODIFY COLUMN quiz_state VARCHAR(20) NOT NULL DEFAULT 'idle'");
+                } elseif ($driver === 'pgsql') {
+                    DB::statement('ALTER TABLE live_sessions ALTER COLUMN quiz_state TYPE VARCHAR(20)');
+                }
+            }
+
+            if (! Schema::hasTable('participant_quiz_progress')) {
+                Schema::create('participant_quiz_progress', function (Blueprint $table) {
+                    $table->id();
+                    $table->foreignId('event_id')->constrained('training_events')->cascadeOnDelete();
+                    $table->foreignId('quiz_id')->constrained('quizzes')->cascadeOnDelete();
+                    $table->foreignId('participant_id')->constrained('participants')->cascadeOnDelete();
+                    $table->unsignedBigInteger('session_started_at_ms');
+                    $table->json('question_started_at_ms')->nullable();
+                    $table->timestamps();
+
+                    $table->unique(['event_id', 'quiz_id', 'participant_id'], 'pqp_event_quiz_participant_unique');
+                });
+            }
+        } catch (\Throwable) {
+            // Allow normal handling if schema modification is restricted and migration was already applied.
+        }
+    }
+
+    private function ensureParticipantQuizProgressRecord(
+        int $eventId,
+        int $quizId,
+        int $participantId,
+        ?int $questionId = null
+    ): ParticipantQuizProgress {
+        $nowMs = (int) round(microtime(true) * 1000);
+        $progress = ParticipantQuizProgress::where('event_id', $eventId)
+            ->where('quiz_id', $quizId)
+            ->where('participant_id', $participantId)
+            ->first();
+
+        if (! $progress) {
+            $map = $questionId ? [(string) $questionId => $nowMs] : [];
+
+            return ParticipantQuizProgress::create([
+                'event_id' => $eventId,
+                'quiz_id' => $quizId,
+                'participant_id' => $participantId,
+                'session_started_at_ms' => $nowMs,
+                'question_started_at_ms' => $map,
+            ]);
+        }
+
+        if ($questionId) {
+            $map = is_array($progress->question_started_at_ms) ? $progress->question_started_at_ms : [];
+            $key = (string) $questionId;
+            if (! array_key_exists($key, $map)) {
+                $map[$key] = $nowMs;
+                $progress->update(['question_started_at_ms' => $map]);
+            }
+        }
+
+        return $progress;
+    }
+
+    private function serializeQuizProgress(ParticipantQuizProgress $pqp): array
+    {
+        $rawMap = is_array($pqp->question_started_at_ms) ? $pqp->question_started_at_ms : [];
+        $cleanMap = [];
+        foreach ($rawMap as $k => $v) {
+            $cleanMap[(string) $k] = (int) $v;
+        }
+
+        return [
+            'eventId' => (string) $pqp->event_id,
+            'quizId' => (string) $pqp->quiz_id,
+            'participantId' => (string) $pqp->participant_id,
+            'sessionStartedAtMs' => (int) $pqp->session_started_at_ms,
+            'questionStartedAtMs' => (object) $cleanMap,
+        ];
+    }
     // -------------------------------------------------------------------------
     // DTO Serializers (exact camelCase shapes matching resources/js/shared/types.ts)
     // -------------------------------------------------------------------------
@@ -121,7 +243,11 @@ class AppApiController extends Controller
             'activeQuestionId' => $ls->active_question_id ? (string) $ls->active_question_id : null,
             'quizState' => $ls->quiz_state ?? 'idle',
             'quizStartedAtMs' => $ls->quiz_started_at_ms ? (int) $ls->quiz_started_at_ms : null,
+            'quizPausedAtMs' => $ls->quiz_paused_at_ms ? (int) $ls->quiz_paused_at_ms : null,
             'quizChallengeToken' => $ls->quiz_challenge_token,
+            'quizSyncImmediate' => $ls->quiz_sync_immediate !== false,
+            'quizDurationMode' => ($ls->quiz_duration_mode ?? 'per_question') === 'per_session' ? 'per_session' : 'per_question',
+            'quizSessionDurationSeconds' => (int) ($ls->quiz_session_duration_seconds ?? 180),
             'activeGameLevelId' => $ls->active_game_level_id ?: 'level-1',
             'gameState' => $ls->game_state ?? 'open',
             'leaderboardVisible' => (bool) $ls->leaderboard_visible,
@@ -195,6 +321,8 @@ class AppApiController extends Controller
             'title' => $q->title,
             'description' => $q->description ?? '',
             'speedFormula' => $q->speed_formula ?? 'linear',
+            'durationMode' => ($q->duration_mode ?? 'per_question') === 'per_session' ? 'per_session' : 'per_question',
+            'sessionDurationSeconds' => (int) ($q->session_duration_seconds ?? 180),
             'createdAt' => $q->created_at?->toISOString(),
         ];
     }
@@ -476,6 +604,29 @@ class AppApiController extends Controller
             );
         });
 
+        $this->ensureQuizSchemaReady();
+        $liveSess = LiveSession::where('event_id', $event->id)->first();
+        if (
+            $liveSess &&
+            $liveSess->mode === 'quiz' &&
+            $liveSess->quiz_state === 'open' &&
+            $liveSess->quiz_sync_immediate === false
+        ) {
+            $targetQuizId = (int) ($liveSess->active_quiz_id ?: Quiz::where('event_id', $event->id)->value('id') ?: 0);
+            if ($targetQuizId > 0) {
+                $firstQId = QuizQuestion::where('event_id', $event->id)
+                    ->where('quiz_id', $targetQuizId)
+                    ->orderBy('order_index')
+                    ->value('id');
+                $this->ensureParticipantQuizProgressRecord(
+                    $event->id,
+                    $targetQuizId,
+                    $participant->id,
+                    $firstQId ? (int) $firstQId : null
+                );
+            }
+        }
+
         $request->session()->put('participant_session_token', $token);
 
         return response()->json([
@@ -563,6 +714,8 @@ class AppApiController extends Controller
 
     public function roomState(Request $request, TrainingEvent $event): JsonResponse
     {
+        $this->ensureQuizSchemaReady();
+
         $participantId = (int) $request->query('participant_id', 0);
         if (! $participantId) {
             $token = $request->session()->get('participant_session_token');
@@ -581,6 +734,7 @@ class AppApiController extends Controller
         $liveSession = LiveSession::firstOrCreate(['event_id' => $event->id]);
         $slides = PresentationSlide::where('event_id', $event->id)->orderBy('order_index')->get();
         $participants = Participant::where('event_id', $event->id)->orderBy('full_name')->get();
+        $quizzes = Quiz::where('event_id', $event->id)->orderByDesc('created_at')->get();
         $questions = QuizQuestion::where('event_id', $event->id)->orderBy('order_index')->get();
         $gameConfig = CodingGameConfig::firstOrCreate(
             ['event_id' => $event->id],
@@ -598,6 +752,16 @@ class AppApiController extends Controller
         $dialogs = CharacterDialog::where('event_id', $event->id)->get();
         $audioAssets = AudioAsset::where('event_id', $event->id)->get();
 
+        $activeQuizId = (int) ($liveSession->active_quiz_id ?: ($quizzes->first()?->id ?? 0));
+        $myQuizProgress = null;
+        if ($participantId && $activeQuizId > 0) {
+            $pqp = ParticipantQuizProgress::where('event_id', $event->id)
+                ->where('quiz_id', $activeQuizId)
+                ->where('participant_id', $participantId)
+                ->first();
+            $myQuizProgress = $pqp ? $this->serializeQuizProgress($pqp) : null;
+        }
+
         $myGameResults = $participantId
             ? GameResult::where('event_id', $event->id)->where('participant_id', $participantId)->get()
             : collect();
@@ -612,6 +776,7 @@ class AppApiController extends Controller
             'session' => $this->serializeLiveSession($liveSession),
             'slides' => $slides->map(fn ($s) => $this->serializeSlide($s))->values(),
             'participants' => $participants->map(fn ($p) => $this->serializeParticipant($p))->values(),
+            'quizzes' => $quizzes->map(fn ($qz) => $this->serializeQuiz($qz))->values(),
             'questions' => $questions->map(fn ($qq) => $this->serializeQuestion($qq))->values(),
             'gameConfig' => $this->serializeGameConfig($gameConfig),
             'leaderboard' => $leaderboard->map(fn ($lb) => $this->serializeLeaderboard($lb))->values(),
@@ -619,11 +784,69 @@ class AppApiController extends Controller
             'audioAssets' => $audioAssets->map(fn ($a) => $this->serializeAudio($a))->values(),
             'myGameResults' => $myGameResults->map(fn ($gr) => $this->serializeGameResult($gr))->values(),
             'myQuizAnswers' => $myQuizAnswers->map(fn ($qa) => $this->serializeQuizAnswer($qa))->values(),
+            'myQuizProgress' => $myQuizProgress,
+        ]);
+    }
+
+    public function enterParticipantQuiz(Request $request): JsonResponse
+    {
+        $this->ensureQuizSchemaReady();
+
+        $data = $request->validate([
+            'eventId' => ['required'],
+            'participantId' => ['required'],
+            'quizId' => ['nullable'],
+            'questionId' => ['nullable'],
+        ]);
+
+        $event = TrainingEvent::find((int) $data['eventId']);
+        $participant = $event
+            ? Participant::where('event_id', $event->id)->find((int) $data['participantId'])
+            : null;
+        if (! $event || ! $participant) {
+            return response()->json(['message' => 'Data kegiatan atau peserta tidak ditemukan.'], 404);
+        }
+
+        $liveSession = LiveSession::where('event_id', $event->id)->first();
+        if (! $liveSession || $liveSession->quiz_state !== 'open') {
+            return response()->json(['message' => 'Kuis sedang tidak dalam status berjalan.'], 409);
+        }
+
+        $activeQuizId = (int) (
+            $data['quizId'] ??
+            $liveSession->active_quiz_id ??
+            Quiz::where('event_id', $event->id)->value('id') ??
+            0
+        );
+        if ($activeQuizId <= 0) {
+            return response()->json(['message' => 'Paket kuis aktif tidak ditemukan.'], 404);
+        }
+
+        $resolvedQuestionId = ! empty($data['questionId'])
+            ? (int) $data['questionId']
+            : (int) (QuizQuestion::where('event_id', $event->id)
+                ->where('quiz_id', $activeQuizId)
+                ->orderBy('order_index')
+                ->value('id') ?? 0);
+
+        $progress = $this->ensureParticipantQuizProgressRecord(
+            $event->id,
+            $activeQuizId,
+            $participant->id,
+            $resolvedQuestionId > 0 ? $resolvedQuestionId : null
+        );
+
+        return response()->json([
+            'ok' => true,
+            'progress' => $this->serializeQuizProgress($progress),
+            'serverNowMs' => (int) round(microtime(true) * 1000),
         ]);
     }
 
     public function submitQuizAnswer(Request $request, QuizScoringService $scoring): JsonResponse
     {
+        $this->ensureQuizSchemaReady();
+
         $data = $request->validate([
             'eventId' => ['required'],
             'questionId' => ['required'],
@@ -657,13 +880,57 @@ class AppApiController extends Controller
                 ]);
             }
 
-            if ($liveSession->quiz_state !== 'open' || (int) $liveSession->active_question_id !== (int) $question->id) {
-                return response()->json(['message' => 'Waktu kuis untuk soal ini sedang tidak dibuka.'], 409);
+            if ($liveSession->quiz_state !== 'open') {
+                $pausedMsg = $liveSession->quiz_state === 'paused'
+                    ? 'Kuis sedang dihentikan sementara oleh pemateri.'
+                    : 'Waktu kuis untuk soal ini sedang tidak dibuka.';
+
+                return response()->json(['message' => $pausedMsg], 409);
+            }
+
+            if ($liveSession->active_quiz_id && (int) $liveSession->active_quiz_id !== (int) $question->quiz_id) {
+                return response()->json(['message' => 'Soal ini bukan bagian dari paket kuis yang sedang aktif.'], 409);
             }
 
             $nowMs = (int) round(microtime(true) * 1000);
-            $startedAtMs = (int) ($liveSession->quiz_started_at_ms ?: $nowMs);
-            $responseMs = max(250, min(600000, $nowMs - $startedAtMs));
+            $quiz = Quiz::find($question->quiz_id);
+            $durationMode = ($liveSession->quiz_duration_mode ?: ($quiz?->duration_mode ?: 'per_question')) === 'per_session'
+                ? 'per_session'
+                : 'per_question';
+            $syncImmediate = $liveSession->quiz_sync_immediate !== false;
+
+            $progress = $this->ensureParticipantQuizProgressRecord(
+                $event->id,
+                $question->quiz_id,
+                $participant->id,
+                $question->id
+            );
+
+            $firstQuestionId = (int) (QuizQuestion::where('event_id', $event->id)
+                ->where('quiz_id', $question->quiz_id)
+                ->orderBy('order_index')
+                ->value('id') ?? 0);
+            $isFirstQuestion = $firstQuestionId === (int) $question->id;
+
+            $qMap = is_array($progress->question_started_at_ms) ? $progress->question_started_at_ms : [];
+            if ($durationMode === 'per_session') {
+                $effectiveDurationSeconds = max(
+                    10,
+                    (int) ($liveSession->quiz_session_duration_seconds ?: ($quiz?->session_duration_seconds ?: 180))
+                );
+                $startedAtMs = $syncImmediate
+                    ? (int) ($liveSession->quiz_started_at_ms ?: $nowMs)
+                    : (int) ($progress->session_started_at_ms ?: $nowMs);
+            } else {
+                $effectiveDurationSeconds = (int) $question->duration_seconds;
+                if ($isFirstQuestion && $syncImmediate) {
+                    $startedAtMs = (int) ($liveSession->quiz_started_at_ms ?: $nowMs);
+                } else {
+                    $startedAtMs = (int) ($qMap[(string) $question->id] ?? $progress->session_started_at_ms ?? $nowMs);
+                }
+            }
+
+            $responseMs = max(250, min(7200000, $nowMs - $startedAtMs));
 
             $grade = $scoring->gradeSubmission(
                 $question->type,
@@ -672,7 +939,7 @@ class AppApiController extends Controller
                 $question->base_points,
                 $question->max_speed_bonus,
                 $question->speed_formula,
-                $question->duration_seconds,
+                $effectiveDurationSeconds,
                 $responseMs
             );
 
@@ -1040,19 +1307,26 @@ class AppApiController extends Controller
     {
         $data = $request->validate([
             'eventId' => ['required'],
-            'questionId' => ['required'],
+            'quizId' => ['nullable'],
+            'questionId' => ['nullable'],
             'countdownSeconds' => ['nullable', 'integer', 'min:0', 'max:15'],
         ]);
 
-        $question = QuizQuestion::where('event_id', (int) $data['eventId'])
-            ->findOrFail((int) $data['questionId']);
+        $event = TrainingEvent::findOrFail((int) $data['eventId']);
+
+        if (! empty($data['questionId'])) {
+            QuizQuestion::where('event_id', $event->id)->findOrFail((int) $data['questionId']);
+        } elseif (! empty($data['quizId'])) {
+            Quiz::where('event_id', $event->id)->findOrFail((int) $data['quizId']);
+        }
 
         $countdown = (int) ($data['countdownSeconds'] ?? 3);
 
         return response()->json([
             'challengeToken' => Str::random(24),
             'startedAtMs' => (int) round((microtime(true) + $countdown) * 1000),
-            'questionId' => (string) $question->id,
+            'quizId' => ! empty($data['quizId']) ? (string) $data['quizId'] : null,
+            'questionId' => ! empty($data['questionId']) ? (string) $data['questionId'] : null,
         ]);
     }
 
@@ -1320,6 +1594,8 @@ class AppApiController extends Controller
 
     public function adminEventBundle(TrainingEvent $event): JsonResponse
     {
+        $this->ensureQuizSchemaReady();
+
         $participants = Participant::where('event_id', $event->id)->orderBy('full_name')->get();
         $session = LiveSession::firstOrCreate(['event_id' => $event->id]);
         $slides = PresentationSlide::where('event_id', $event->id)->orderBy('order_index')->get();
@@ -1469,6 +1745,8 @@ class AppApiController extends Controller
 
     public function updateLiveSession(Request $request, TrainingEvent $event): JsonResponse
     {
+        $this->ensureQuizSchemaReady();
+
         $session = LiveSession::firstOrCreate(['event_id' => $event->id]);
         $in = $request->all();
 
@@ -1481,7 +1759,11 @@ class AppApiController extends Controller
             'activeQuestionId' => 'active_question_id',
             'quizState' => 'quiz_state',
             'quizStartedAtMs' => 'quiz_started_at_ms',
+            'quizPausedAtMs' => 'quiz_paused_at_ms',
             'quizChallengeToken' => 'quiz_challenge_token',
+            'quizSyncImmediate' => 'quiz_sync_immediate',
+            'quizDurationMode' => 'quiz_duration_mode',
+            'quizSessionDurationSeconds' => 'quiz_session_duration_seconds',
             'activeGameLevelId' => 'active_game_level_id',
             'gameState' => 'game_state',
             'leaderboardVisible' => 'leaderboard_visible',
@@ -1501,22 +1783,176 @@ class AppApiController extends Controller
                 $val = $in[$camel];
                 if (in_array($snake, ['active_slide_id', 'active_quiz_id', 'active_question_id'], true)) {
                     $patch[$snake] = ($val === null || $val === '') ? null : (int) $val;
-                } elseif (in_array($snake, ['active_slide_index', 'quiz_started_at_ms'], true)) {
+                } elseif (in_array($snake, ['active_slide_index', 'quiz_started_at_ms', 'quiz_paused_at_ms', 'quiz_session_duration_seconds'], true)) {
                     $patch[$snake] = $val === null ? null : (int) $val;
+                } elseif ($snake === 'quiz_sync_immediate') {
+                    $patch[$snake] = (bool) $val;
+                } elseif ($snake === 'quiz_duration_mode') {
+                    $patch[$snake] = $val === 'per_session' ? 'per_session' : 'per_question';
                 } else {
                     $patch[$snake] = $val;
                 }
             }
         }
 
-        if (($patch['quiz_state'] ?? null) === 'open' && empty($patch['quiz_started_at_ms'])) {
-            $patch['quiz_started_at_ms'] = (int) round(microtime(true) * 1000);
-            $patch['quiz_challenge_token'] = $patch['quiz_challenge_token'] ?? Str::random(24);
+        $targetQuizId = (int) ($patch['active_quiz_id'] ?? $session->active_quiz_id ?? 0);
+        $nowMs = (int) round(microtime(true) * 1000);
+        $restartQuiz = ! empty($in['restartQuiz']);
+
+        if (($patch['quiz_state'] ?? null) === 'open') {
+            $isResumingFromPause =
+                $session->quiz_state === 'paused' &&
+                $session->quiz_paused_at_ms !== null &&
+                ! $restartQuiz &&
+                (! array_key_exists('active_quiz_id', $patch) || (int) $patch['active_quiz_id'] === (int) $session->active_quiz_id);
+
+            if ($isResumingFromPause) {
+                $pausedDelta = max(0, $nowMs - (int) $session->quiz_paused_at_ms);
+                if ($session->quiz_started_at_ms) {
+                    $patch['quiz_started_at_ms'] = (int) $session->quiz_started_at_ms + $pausedDelta;
+                }
+                if ($targetQuizId > 0 && $pausedDelta > 0) {
+                    $rows = ParticipantQuizProgress::where('event_id', $event->id)
+                        ->where('quiz_id', $targetQuizId)
+                        ->get();
+                    foreach ($rows as $row) {
+                        $qMap = is_array($row->question_started_at_ms) ? $row->question_started_at_ms : [];
+                        foreach ($qMap as $qId => $ts) {
+                            $qMap[$qId] = (int) $ts + $pausedDelta;
+                        }
+                        $row->update([
+                            'session_started_at_ms' => (int) $row->session_started_at_ms + $pausedDelta,
+                            'question_started_at_ms' => $qMap,
+                        ]);
+                    }
+                }
+                $patch['quiz_paused_at_ms'] = null;
+            } elseif (empty($patch['quiz_started_at_ms']) || in_array($session->quiz_state, ['closed', 'idle'], true) || $restartQuiz) {
+                $syncImmediate = array_key_exists('quiz_sync_immediate', $patch)
+                    ? (bool) $patch['quiz_sync_immediate']
+                    : ($session->quiz_sync_immediate !== false);
+                $patch['quiz_started_at_ms'] = $patch['quiz_started_at_ms'] ?? ($nowMs + ($syncImmediate ? 3000 : 0));
+                $patch['quiz_challenge_token'] = $patch['quiz_challenge_token'] ?? Str::random(24);
+                $patch['quiz_paused_at_ms'] = null;
+                if ($targetQuizId > 0 && (in_array($session->quiz_state, ['idle', 'closed'], true) || $restartQuiz)) {
+                    ParticipantQuizProgress::where('event_id', $event->id)
+                        ->where('quiz_id', $targetQuizId)
+                        ->delete();
+                }
+            }
+        } elseif (($patch['quiz_state'] ?? null) === 'paused') {
+            if ($session->quiz_state === 'open') {
+                $patch['quiz_paused_at_ms'] = $nowMs;
+            }
+        } elseif (in_array($patch['quiz_state'] ?? null, ['closed', 'idle'], true)) {
+            $patch['quiz_paused_at_ms'] = null;
         }
 
         $session->update($patch);
 
         return response()->json(['ok' => true, 'session' => $this->serializeLiveSession($session->fresh())]);
+    }
+
+    public function restartQuiz(Request $request, TrainingEvent $event): JsonResponse
+    {
+        $this->ensureQuizSchemaReady();
+
+        $in = $request->all();
+
+        $session = DB::transaction(function () use ($event, $in) {
+            $session = LiveSession::where('event_id', $event->id)->lockForUpdate()->first();
+            if (! $session) {
+                $session = LiveSession::create(['event_id' => $event->id]);
+            }
+
+            $requestedQuizId = ! empty($in['quizId']) ? (int) $in['quizId'] : 0;
+            $targetQuizId = $requestedQuizId > 0
+                ? $requestedQuizId
+                : (int) ($session->active_quiz_id ?: (Quiz::where('event_id', $event->id)->orderByDesc('created_at')->value('id') ?? 0));
+
+            $questionQuery = QuizQuestion::where('event_id', $event->id)->orderBy('order_index');
+            if ($targetQuizId > 0) {
+                $questionQuery->where('quiz_id', $targetQuizId);
+            }
+            $quizQuestions = $questionQuery->get();
+            $questionIds = $quizQuestions->pluck('id')->all();
+            $firstQuestionId = $quizQuestions->first()?->id;
+
+            QuizAnswer::where('event_id', $event->id)
+                ->when($targetQuizId > 0, function ($query) use ($targetQuizId, $questionIds) {
+                    $query->where(function ($sub) use ($targetQuizId, $questionIds) {
+                        $sub->where('quiz_id', $targetQuizId);
+                        if (! empty($questionIds)) {
+                            $sub->orWhereIn('question_id', $questionIds);
+                        }
+                    });
+                })
+                ->delete();
+
+            $progressQuery = ParticipantQuizProgress::where('event_id', $event->id);
+            if ($targetQuizId > 0) {
+                $progressQuery->where('quiz_id', $targetQuizId);
+            }
+            $progressQuery->delete();
+
+            $remainingTotals = QuizAnswer::where('event_id', $event->id)
+                ->selectRaw('participant_id, COALESCE(SUM(total_points), 0) as quiz_pts, COALESCE(SUM(speed_bonus), 0) as speed_pts')
+                ->groupBy('participant_id')
+                ->get()
+                ->keyBy('participant_id');
+
+            $entries = LeaderboardEntry::where('event_id', $event->id)->lockForUpdate()->get();
+            foreach ($entries as $entry) {
+                $agg = $remainingTotals->get($entry->participant_id);
+                $quizPts = $agg ? (int) $agg->quiz_pts : 0;
+                $speedPts = $agg ? (int) $agg->speed_pts : 0;
+                $entry->update([
+                    'quiz_points' => $quizPts,
+                    'speed_bonus_total' => $speedPts,
+                    'total_points' => $quizPts + (int) $entry->game_points,
+                ]);
+            }
+
+            $quiz = $targetQuizId > 0 ? Quiz::find($targetQuizId) : null;
+            $syncImmediate = array_key_exists('syncImmediate', $in)
+                ? (bool) $in['syncImmediate']
+                : ($session->quiz_sync_immediate !== false);
+            $durationMode = ($in['durationMode'] ?? $session->quiz_duration_mode ?? $quiz?->duration_mode ?? 'per_question') === 'per_session'
+                ? 'per_session'
+                : 'per_question';
+            $sessionDurationSeconds = max(
+                10,
+                min(7200, (int) ($in['sessionDurationSeconds'] ?? $session->quiz_session_duration_seconds ?? $quiz?->session_duration_seconds ?? 180))
+            );
+            $nowMs = (int) round(microtime(true) * 1000);
+
+            $session->update([
+                'mode' => 'quiz',
+                'session_status' => 'live',
+                'active_quiz_id' => $targetQuizId > 0 ? $targetQuizId : null,
+                'active_question_id' => $firstQuestionId ? (int) $firstQuestionId : null,
+                'quiz_state' => 'open',
+                'quiz_started_at_ms' => $nowMs + ($syncImmediate ? 3000 : 0),
+                'quiz_paused_at_ms' => null,
+                'quiz_challenge_token' => Str::random(24),
+                'quiz_sync_immediate' => $syncImmediate,
+                'quiz_duration_mode' => $durationMode,
+                'quiz_session_duration_seconds' => $sessionDurationSeconds,
+                'music_track' => 'quiz',
+                'host_speaker' => 'both',
+                'host_expression' => 'encouraging',
+                'host_dialog_text' => $syncImmediate
+                    ? 'Kuis dimulai ulang! Semua peserta dipersilakan menjawab kembali dari soal pertama!'
+                    : 'Kuis dimulai ulang! Masuk ruang kuis untuk menjawab kembali dari soal pertama!',
+            ]);
+
+            return $session->fresh();
+        });
+
+        return response()->json([
+            'ok' => true,
+            'session' => $this->serializeLiveSession($session),
+        ]);
     }
 
     public function saveSlide(Request $request, TrainingEvent $event): JsonResponse
@@ -1741,20 +2177,75 @@ class AppApiController extends Controller
 
     public function createQuiz(Request $request, TrainingEvent $event): JsonResponse
     {
+        $this->ensureQuizSchemaReady();
+
         $data = $request->validate([
             'title' => ['required', 'string', 'max:160'],
             'description' => ['nullable', 'string', 'max:1000'],
             'speedFormula' => ['required', 'in:linear,tiered,exponential'],
+            'durationMode' => ['nullable', 'in:per_question,per_session'],
+            'sessionDurationSeconds' => ['nullable', 'integer', 'min:10', 'max:7200'],
         ]);
+
+        $durationMode = ($data['durationMode'] ?? 'per_question') === 'per_session'
+            ? 'per_session'
+            : 'per_question';
+        $sessionDurationSeconds = max(10, min(7200, (int) ($data['sessionDurationSeconds'] ?? 300)));
 
         $quiz = Quiz::create([
             'event_id' => $event->id,
             'title' => trim($data['title']),
             'description' => trim((string) ($data['description'] ?? '')) ?: null,
             'speed_formula' => $data['speedFormula'],
+            'duration_mode' => $durationMode,
+            'session_duration_seconds' => $sessionDurationSeconds,
         ]);
 
         return response()->json(['id' => (string) $quiz->id, 'quiz' => $this->serializeQuiz($quiz)]);
+    }
+
+    public function updateQuiz(Request $request, Quiz $quiz): JsonResponse
+    {
+        $this->ensureQuizSchemaReady();
+
+        $data = $request->validate([
+            'title' => ['sometimes', 'string', 'max:160'],
+            'speedFormula' => ['sometimes', 'in:linear,tiered,exponential'],
+            'durationMode' => ['sometimes', 'in:per_question,per_session'],
+            'sessionDurationSeconds' => ['sometimes', 'integer', 'min:10', 'max:7200'],
+        ]);
+
+        $patch = [];
+        if (array_key_exists('title', $data)) {
+            $nextTitle = trim($data['title']);
+            if (mb_strlen($nextTitle) >= 2) {
+                $patch['title'] = $nextTitle;
+            }
+        }
+        if (array_key_exists('speedFormula', $data)) {
+            $patch['speed_formula'] = $data['speedFormula'];
+        }
+        if (array_key_exists('durationMode', $data)) {
+            $patch['duration_mode'] = $data['durationMode'] === 'per_session' ? 'per_session' : 'per_question';
+        }
+        if (array_key_exists('sessionDurationSeconds', $data)) {
+            $patch['session_duration_seconds'] = max(10, min(7200, (int) $data['sessionDurationSeconds']));
+        }
+
+        if (! empty($patch)) {
+            $quiz->update($patch);
+        }
+
+        $fresh = $quiz->fresh();
+        $session = LiveSession::where('event_id', $fresh->event_id)->first();
+        if ($session && (int) $session->active_quiz_id === (int) $fresh->id && $session->quiz_state !== 'open') {
+            $session->update([
+                'quiz_duration_mode' => $fresh->duration_mode ?: 'per_question',
+                'quiz_session_duration_seconds' => (int) ($fresh->session_duration_seconds ?: 180),
+            ]);
+        }
+
+        return response()->json(['ok' => true, 'quiz' => $this->serializeQuiz($fresh)]);
     }
 
     public function saveQuestion(Request $request, TrainingEvent $event): JsonResponse
@@ -1834,6 +2325,7 @@ class AppApiController extends Controller
         DB::transaction(function () use ($event) {
             QuizAnswer::where('event_id', $event->id)->delete();
             GameResult::where('event_id', $event->id)->delete();
+            ParticipantQuizProgress::where('event_id', $event->id)->delete();
             LeaderboardEntry::where('event_id', $event->id)->update([
                 'quiz_points' => 0,
                 'speed_bonus_total' => 0,

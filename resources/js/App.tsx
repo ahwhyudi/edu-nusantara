@@ -20,10 +20,50 @@ import { VirtualHostsStage } from './components/VirtualHosts';
 import { DEMO_EVENT_CODE } from './lib/demoSandbox';
 import { sanitizeMediaUrl } from './lib/urlSafety';
 
-const ParticipantFlow = lazy(() =>
+const MODULE_RELOAD_GUARD_KEY = 'nel_module_reload_at';
+
+function isStaleModuleImportError(err: unknown): boolean {
+  const msg =
+    err instanceof Error ? err.message : typeof err === 'string' ? err : String(err ?? '');
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes('does not provide an export named') ||
+    lower.includes('failed to fetch dynamically imported module') ||
+    lower.includes('importing a module script failed') ||
+    lower.includes('error loading dynamically imported module') ||
+    lower.includes('chunkloaderror')
+  );
+}
+
+function lazyWithAutoReload<T extends React.ComponentType<any>>(
+  loader: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      return await loader();
+    } catch (err) {
+      if (typeof window !== 'undefined' && isStaleModuleImportError(err)) {
+        try {
+          const lastReload = Number(window.sessionStorage.getItem(MODULE_RELOAD_GUARD_KEY) || '0');
+          if (!lastReload || Date.now() - lastReload > 15000) {
+            window.sessionStorage.setItem(MODULE_RELOAD_GUARD_KEY, String(Date.now()));
+            window.location.reload();
+            return new Promise<{ default: T }>(() => {});
+          }
+        } catch {
+          window.location.reload();
+          return new Promise<{ default: T }>(() => {});
+        }
+      }
+      throw err;
+    }
+  });
+}
+
+const ParticipantFlow = lazyWithAutoReload(() =>
   import('./components/ParticipantFlow').then((m) => ({ default: m.ParticipantFlow }))
 );
-const AdminDashboard = lazy(() =>
+const AdminDashboard = lazyWithAutoReload(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
 );
 

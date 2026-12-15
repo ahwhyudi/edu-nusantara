@@ -153,8 +153,9 @@ export interface LiveSession {
   activeQuestionId?: string;
   quizState: QuizState;
   quizStartedAtMs?: number;
+  quizPausedAtMs?: number;
   quizChallengeToken?: string;
-  quizSimultaneous?: boolean;
+  quizSyncImmediate?: boolean;
   quizDurationMode?: QuizDurationMode;
   quizSessionDurationSeconds?: number;
   activeGameLevelId?: string;
@@ -226,11 +227,11 @@ export interface QuizSet {
   createdAt?: unknown;
 }
 
-export interface ParticipantQuizAttempt {
+export interface ParticipantQuizProgress {
   eventId: string;
   quizId: string;
   participantId: string;
-  startedAtMs: number;
+  sessionStartedAtMs: number;
   questionStartedAtMs: Record<string, number>;
 }
 

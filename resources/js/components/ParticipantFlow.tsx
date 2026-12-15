@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -13,6 +13,8 @@ import {
   WifiOff,
   Clock,
   Award,
+  HelpCircle,
+  PauseCircle,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -24,7 +26,7 @@ import type {
   LeaderboardEntry,
   LiveSession,
   Participant,
-  ParticipantQuizAttempt,
+  ParticipantQuizProgress,
   PresentationSlide,
   QuizAnswer,
   QuizQuestion,
@@ -35,17 +37,17 @@ import type {
 import {
   bindParticipantSession,
   clearParticipantSession,
+  enterParticipantQuiz,
   lookupEventWithParticipantsByAccessCode,
   restoreParticipantSession,
   setParticipantPresence,
-  startParticipantQuizAttempt,
   subscribeAudioAssets,
   subscribeCharacterDialogs,
   subscribeCodingGameConfig,
   subscribeLeaderboard,
-  subscribeMyQuizAttempt,
   subscribeParticipantGameResults,
   subscribeParticipantQuizAnswers,
+  subscribeParticipantQuizProgress,
   subscribeParticipants,
   subscribeQuestions,
   subscribeQuizzes,
@@ -119,8 +121,11 @@ export function ParticipantFlow({
   const [quizzes, setQuizzes] = useState<QuizSet[]>([]);
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [quizAnswers, setQuizAnswers] = useState<QuizAnswer[]>([]);
-  const [myQuizAttempt, setMyQuizAttempt] = useState<ParticipantQuizAttempt | null>(null);
-  const [previewAttempt, setPreviewAttempt] = useState<ParticipantQuizAttempt | null>(null);
+  const [myQuizProgress, setMyQuizProgress] = useState<ParticipantQuizProgress | null>(null);
+  const [participantQuestionIdx, setParticipantQuestionIdx] = useState(0);
+  const [quizCompletedView, setQuizCompletedView] = useState(false);
+  const [previewQuizProgress, setPreviewQuizProgress] = useState<ParticipantQuizProgress | null>(null);
+  const quizEnterInFlightRef = useRef<string>('');
   const [gameConfig, setGameConfig] = useState<CodingGameConfig | null>(null);
   const [gameResults, setGameResults] = useState<GameResult[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -140,6 +145,18 @@ export function ParticipantFlow({
       // Ignore storage errors
     }
     return 'presentation';
+  });
+  const [previewQuestionIdx, setPreviewQuestionIdx] = useState<number>(() => {
+    try {
+      const raw = window.sessionStorage.getItem(PREVIEW_STATE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { qIdx?: number };
+        if (typeof parsed.qIdx === 'number') return parsed.qIdx;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 0;
   });
   const [previewSlideIdx, setPreviewSlideIdx] = useState<number>(() => {
     try {
@@ -165,13 +182,14 @@ export function ParticipantFlow({
         PREVIEW_STATE_KEY,
         JSON.stringify({
           tab: previewModeTab,
+          qIdx: previewQuestionIdx,
           sIdx: previewSlideIdx,
         })
       );
     } catch {
       // Ignore storage errors
     }
-  }, [isPreviewMode, previewModeTab, previewSlideIdx]);
+  }, [isPreviewMode, previewModeTab, previewQuestionIdx, previewSlideIdx]);
 
   // Network connectivity monitor
   useEffect(() => {
@@ -265,16 +283,17 @@ export function ParticipantFlow({
     setSlides(DEMO_SLIDES);
     setQuizzes([DEMO_QUIZ_SET]);
     setQuestions(DEMO_QUESTIONS);
-    setPreviewAttempt({
-      eventId: DEMO_EVENT.id,
-      quizId: DEMO_QUIZ_SET.id,
-      participantId: participant.id,
-      startedAtMs: Date.now(),
-      questionStartedAtMs: {},
-    });
     setLeaderboard(DEMO_LEADERBOARD);
     setDialogs(DEMO_DIALOGS);
     setAudioAssets(DEMO_AUDIO_ASSETS);
+    const now = Date.now();
+    setPreviewQuizProgress({
+      eventId: DEMO_EVENT.id,
+      quizId: DEMO_QUIZ_SET.id,
+      participantId: participant.id,
+      sessionStartedAtMs: now,
+      questionStartedAtMs: { [DEMO_QUESTIONS[0].id]: now },
+    });
     setStep('room');
     sessionStorage.setItem(
       STORAGE_KEY,
@@ -342,6 +361,14 @@ export function ParticipantFlow({
     if (step === 'room' && selectedParticipant) {
       unsubs.push(subscribeSession(activeEvent.id, setSession));
       unsubs.push(subscribeSlides(activeEvent.id, setSlides));
+      unsubs.push(subscribeQuizzes(activeEvent.id, setQuizzes));
+      unsubs.push(subscribeQuestions(activeEvent.id, setQuestions));
+      unsubs.push(
+        subscribeParticipantQuizAnswers(activeEvent.id, selectedParticipant.id, setQuizAnswers)
+      );
+      unsubs.push(
+        subscribeParticipantQuizProgress(activeEvent.id, selectedParticipant.id, setMyQuizProgress)
+      );
       unsubs.push(subscribeCodingGameConfig(activeEvent.id, setGameConfig));
       unsubs.push(
         subscribeParticipantGameResults(activeEvent.id, selectedParticipant.id, setGameResults)
@@ -356,49 +383,100 @@ export function ParticipantFlow({
     };
   }, [activeEvent?.id, isPreviewMode, step, selectedParticipant?.id, participants.length]);
 
-  // Subscribe to full active quiz set, questions, participant answers, and own attempt when quiz is active
-  useEffect(() => {
-    if (isPreviewMode || step !== 'room' || !selectedParticipant || !activeEvent) return;
-    const isQuizVisible =
-      session?.mode === 'quiz' &&
-      Boolean(session.quizState) &&
-      session.quizState !== 'idle';
+  const activeQuizId = useMemo(
+    () => session?.activeQuizId || quizzes[0]?.id || questions[0]?.quizId || '',
+    [session?.activeQuizId, quizzes, questions]
+  );
 
-    if (!isQuizVisible) {
-      setQuestions([]);
-      setQuizAnswers([]);
-      setMyQuizAttempt(null);
+  const activeQuiz = useMemo(
+    () => quizzes.find((qz) => qz.id === activeQuizId) ?? null,
+    [quizzes, activeQuizId]
+  );
+
+  const activeQuizQuestions = useMemo(
+    () =>
+      questions
+        .filter((q) => !activeQuizId || q.quizId === activeQuizId)
+        .sort((a, b) => a.orderIndex - b.orderIndex),
+    [questions, activeQuizId]
+  );
+
+  // Reset question index, summary view & progress when active quiz changes or admin restarts the quiz
+  const quizRunKey = activeQuizId
+    ? `${activeQuizId}:${session?.quizChallengeToken ?? ''}`
+    : '';
+  const prevQuizRunKeyRef = useRef<string>('');
+  useEffect(() => {
+    const prev = prevQuizRunKeyRef.current;
+    prevQuizRunKeyRef.current = quizRunKey;
+    setParticipantQuestionIdx(0);
+    setQuizCompletedView(false);
+    quizEnterInFlightRef.current = '';
+    if (prev && prev !== quizRunKey) {
+      setMyQuizProgress(null);
+    }
+  }, [quizRunKey]);
+
+  // Clamp participantQuestionIdx within available questions
+  useEffect(() => {
+    if (activeQuizQuestions.length > 0 && participantQuestionIdx >= activeQuizQuestions.length) {
+      setParticipantQuestionIdx(Math.max(0, activeQuizQuestions.length - 1));
+    }
+  }, [activeQuizQuestions.length, participantQuestionIdx]);
+
+  // Automatically record participant quiz entry / current question start time on server when quiz is open
+  useEffect(() => {
+    if (
+      isPreviewMode ||
+      step !== 'room' ||
+      !activeEvent ||
+      !selectedParticipant ||
+      session?.mode !== 'quiz' ||
+      session?.quizState !== 'open' ||
+      !activeQuizId ||
+      quizCompletedView
+    ) {
       return;
     }
 
-    const unsubQuizzes = subscribeQuizzes(activeEvent.id, setQuizzes);
-    const unsubQuestions = subscribeQuestions(activeEvent.id, setQuestions);
-    const unsubAnswers = subscribeParticipantQuizAnswers(
-      activeEvent.id,
-      selectedParticipant.id,
-      setQuizAnswers
-    );
-    const unsubAttempt = subscribeMyQuizAttempt(
-      activeEvent.id,
-      selectedParticipant.id,
-      setMyQuizAttempt
-    );
+    const currentQ = activeQuizQuestions[participantQuestionIdx];
+    if (!currentQ) return;
 
-    return () => {
-      unsubQuizzes();
-      unsubQuestions();
-      unsubAnswers();
-      unsubAttempt();
-    };
+    const alreadyHasStart = Boolean(myQuizProgress?.questionStartedAtMs?.[currentQ.id]);
+    if (alreadyHasStart) return;
+
+    const key = `${activeQuizId}:${currentQ.id}:${session?.quizStartedAtMs || 0}`;
+    if (quizEnterInFlightRef.current === key) return;
+    quizEnterInFlightRef.current = key;
+
+    enterParticipantQuiz({
+      eventId: activeEvent.id,
+      quizId: activeQuizId,
+      participantId: selectedParticipant.id,
+      questionId: currentQ.id,
+    })
+      .then((res) => {
+        setMyQuizProgress(res.progress);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (quizEnterInFlightRef.current === key) {
+          quizEnterInFlightRef.current = '';
+        }
+      });
   }, [
-    activeEvent?.id,
     isPreviewMode,
     step,
+    activeEvent?.id,
     selectedParticipant?.id,
     session?.mode,
     session?.quizState,
-    session?.activeQuizId,
-    session?.quizChallengeToken,
+    session?.quizStartedAtMs,
+    activeQuizId,
+    activeQuizQuestions,
+    participantQuestionIdx,
+    myQuizProgress,
+    quizCompletedView,
   ]);
 
   // Adaptive music sync
@@ -483,25 +561,30 @@ export function ParticipantFlow({
     );
   }, [participants, searchQuery]);
 
-  const activeQuizSet = useMemo(() => {
-    if (isPreviewMode) return DEMO_QUIZ_SET;
-    if (quizzes.length === 0) return null;
-    return quizzes.find((qz) => qz.id === session?.activeQuizId) ?? quizzes[0] ?? null;
-  }, [isPreviewMode, quizzes, session?.activeQuizId]);
-
-  const activeQuizQuestions = useMemo(() => {
-    const targetQuizId = isPreviewMode
-      ? DEMO_QUIZ_SET.id
-      : (session?.activeQuizId || activeQuizSet?.id || '');
-    const list = targetQuizId
-      ? questions.filter((q) => q.quizId === targetQuizId)
-      : questions;
-    return [...list].sort((a, b) => a.orderIndex - b.orderIndex);
-  }, [isPreviewMode, questions, session?.activeQuizId, activeQuizSet?.id]);
-
   const pageSize = 24;
   const totalPages = Math.max(1, Math.ceil(filteredParticipants.length / pageSize));
   const pagedParticipants = filteredParticipants.slice((page - 1) * pageSize, page * pageSize);
+
+  const myQuizSummary = useMemo(() => {
+    const participantId = selectedParticipant?.id ?? '';
+    const qList = isPreviewMode ? questions : activeQuizQuestions;
+    const qIds = new Set(qList.map((q) => q.id));
+    const myAns = participantId
+      ? quizAnswers.filter(
+          (a) => a.participantId === participantId && qIds.has(a.questionId)
+        )
+      : [];
+    const totalPoints = myAns.reduce((sum, a) => sum + a.totalPoints, 0);
+    const correctCount = myAns.filter((a) => a.isCorrect).length;
+    return {
+      totalQuestions: qList.length,
+      answeredCount: myAns.length,
+      correctCount,
+      totalPoints,
+      answersByQuestion: new Map(myAns.map((a) => [a.questionId, a])),
+      questions: qList,
+    };
+  }, [isPreviewMode, questions, activeQuizQuestions, quizAnswers, selectedParticipant?.id]);
 
   const handleSelectParticipant = async (participant: Participant) => {
     setSelectedParticipant(participant);
@@ -604,11 +687,8 @@ export function ParticipantFlow({
     setStep('code');
     setSelectedParticipant(null);
     setActiveEvent(null);
-    setQuizzes([]);
     setQuestions([]);
     setQuizAnswers([]);
-    setMyQuizAttempt(null);
-    setPreviewAttempt(null);
     setGameResults([]);
     notifyInfo('Keluar dari Ruang', 'Anda telah keluar dari ruang kegiatan.');
   };
@@ -624,21 +704,21 @@ export function ParticipantFlow({
   // --- Step 1: Enter Event Code ---
   if (step === 'code') {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col">
-        <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
+      <div className="min-h-screen bg-slate-50 flex flex-col overflow-x-hidden">
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={onBackToPortal}
-            className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900"
+            className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900 shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
             Kembali ke Beranda
           </button>
-          <div className="text-sm font-bold text-slate-900">{appSettings.appName}</div>
+          <div className="text-sm font-bold text-slate-900 truncate max-w-[200px] sm:max-w-xs">{appSettings.appName}</div>
         </header>
 
-        <main className="flex-1 flex items-center justify-center p-6">
-          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-5 sm:p-8 shadow-sm">
             <h1 className="text-2xl font-bold text-slate-900">Masuk Ruang Kegiatan</h1>
             <p className="text-sm text-slate-600 mt-1.5">
               Masukkan kode kegiatan yang diberikan oleh panitia atau pemateri.
@@ -708,8 +788,8 @@ export function ParticipantFlow({
   // --- Step 2: Select Participant Name ---
   if (step === 'select' && activeEvent) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col">
-        <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-4">
+      <div className="min-h-screen bg-slate-50 flex flex-col overflow-x-hidden">
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => {
@@ -732,16 +812,16 @@ export function ParticipantFlow({
           </div>
         </header>
 
-        <main className="max-w-4xl w-full mx-auto p-6 flex-1">
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8">
+        <main className="max-w-4xl w-full mx-auto p-4 sm:p-6 flex-1">
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-8">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200">
-              <div>
+              <div className="min-w-0">
                 {isPreviewMode && (
                   <div className="text-xs font-semibold text-blue-700 mb-1">
                     Mode Pratinjau Lokal (Bukan Data Produksi)
                   </div>
                 )}
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 break-words">
                   {activeEvent.title}
                 </h1>
                 <p className="text-sm text-slate-600 mt-1">
@@ -806,7 +886,7 @@ export function ParticipantFlow({
             )}
 
             {totalPages > 1 && (
-              <div className="flex items-center justify-between mt-6 pt-4 border-t border-slate-100 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center justify-between gap-3 mt-6 pt-4 border-t border-slate-100 text-xs text-slate-600">
                 <span>
                   Halaman {page} dari {totalPages}
                 </span>
@@ -839,13 +919,13 @@ export function ParticipantFlow({
   // --- Step 3: PIN Verification ---
   if (step === 'pin' && selectedParticipant) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 sm:p-6 overflow-x-hidden">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-5 sm:p-8 shadow-sm">
           <div className="w-11 h-11 rounded-xl bg-violet-50 text-violet-700 flex items-center justify-center mb-4">
             <KeyRound className="w-5 h-5" />
           </div>
           <h1 className="text-xl font-bold text-slate-900">Verifikasi PIN Peserta</h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm text-slate-600 mt-1 break-words">
             Masukkan PIN untuk <span className="font-semibold text-slate-900">{selectedParticipant.fullName}</span> ({selectedParticipant.institution}).
           </p>
 
@@ -871,7 +951,7 @@ export function ParticipantFlow({
               </div>
             )}
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => setStep('select')}
@@ -882,7 +962,7 @@ export function ParticipantFlow({
               <button
                 type="submit"
                 disabled={loading || !pinInput.trim()}
-                className="flex-1 py-3 rounded-xl bg-violet-700 text-white text-sm font-semibold hover:bg-violet-800 disabled:opacity-50"
+                className="flex-1 min-w-[160px] py-3 rounded-xl bg-violet-700 text-white text-sm font-semibold hover:bg-violet-800 disabled:opacity-50"
               >
                 {loading ? 'Memverifikasi...' : 'Masuk Ruang Kegiatan'}
               </button>
@@ -899,6 +979,18 @@ export function ParticipantFlow({
   const { slide: activeSlide, index: activeSlideIndex } = isPreviewMode
     ? resolveActiveSlide(slides, undefined, previewSlideIdx)
     : resolveActiveSlide(slides, session?.activeSlideId, session?.activeSlideIndex);
+
+  const effectiveQuestionIdx = isPreviewMode ? previewQuestionIdx : participantQuestionIdx;
+  const activeQuestion =
+    isPreviewMode
+      ? questions[effectiveQuestionIdx] ?? questions[0] ?? null
+      : activeQuizQuestions[effectiveQuestionIdx] ?? null;
+
+  const myAnswer = activeQuestion
+    ? quizAnswers.find(
+        (a) => a.questionId === activeQuestion.id && a.participantId === selectedParticipant.id
+      ) ?? null
+    : null;
 
   const myLbEntry = leaderboard.find((l) => l.participantId === selectedParticipant.id);
   const openingDialog = dialogs.find((d) => d.cue === 'opening');
@@ -940,15 +1032,15 @@ export function ParticipantFlow({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-slate-50 flex flex-col overflow-x-clip">
       {/* Clean Participant Top Bar */}
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
-          <div className="min-w-0">
+      <header className="bg-white border-b border-slate-200 px-3 sm:px-6 py-3 sticky top-0 z-20">
+        <div className="max-w-6xl mx-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-4">
+          <div className="min-w-0 flex-1">
             <div className="text-sm sm:text-base font-bold text-slate-900 truncate">
               {selectedParticipant.fullName}
             </div>
-            <div className="text-xs text-slate-500 flex items-center gap-2 truncate">
+            <div className="text-xs text-slate-500 flex items-center gap-1.5 sm:gap-2 truncate">
               <span className="truncate">{selectedParticipant.institution}</span>
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1 shrink-0">
@@ -967,9 +1059,9 @@ export function ParticipantFlow({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <div className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 font-mono-nums flex items-center gap-1.5">
-              <Award className="w-4 h-4 text-amber-600" />
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            <div className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 font-mono-nums flex items-center gap-1 sm:gap-1.5 whitespace-nowrap">
+              <Award className="w-4 h-4 text-amber-600 shrink-0" />
               {myLbEntry?.totalPoints ?? 0} Poin
             </div>
 
@@ -977,7 +1069,7 @@ export function ParticipantFlow({
               type="button"
               onClick={() => setLocalAudioOn((v) => !v)}
               aria-label={localAudioOn ? 'Matikan musik latar' : 'Aktifkan musik latar'}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap ${
                 localAudioOn
                   ? 'border-violet-200 bg-violet-50 text-violet-700'
                   : 'border-slate-200 bg-white text-slate-600'
@@ -991,7 +1083,7 @@ export function ParticipantFlow({
               type="button"
               onClick={() => void handleLeaveRoom()}
               aria-label="Keluar dari kegiatan"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:text-rose-700 hover:border-rose-200 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:text-rose-700 hover:border-rose-200 whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Keluar</span>
@@ -1112,103 +1204,271 @@ export function ParticipantFlow({
         )}
 
         {currentMode === 'quiz' && (
-          <QuizArena
-            eventId={activeEvent.id}
-            session={
-              isPreviewMode
-                ? {
-                    ...DEMO_SESSION,
-                    quizState: 'open',
-                    quizStartedAtMs: previewAttempt?.startedAtMs ?? Date.now(),
-                  }
-                : session!
-            }
-            activeQuiz={activeQuizSet}
-            questions={activeQuizQuestions}
-            participant={selectedParticipant}
-            allMyAnswers={quizAnswers}
-            myAttempt={isPreviewMode ? previewAttempt : myQuizAttempt}
-            onStartAttempt={async (questionId) => {
-              if (isPreviewMode) {
-                const now = Date.now();
-                setPreviewAttempt((prev) => {
-                  const base: ParticipantQuizAttempt = prev ?? {
-                    eventId: activeEvent.id,
-                    quizId: DEMO_QUIZ_SET.id,
-                    participantId: selectedParticipant.id,
-                    startedAtMs: now,
-                    questionStartedAtMs: {},
-                  };
-                  if (questionId && !base.questionStartedAtMs[questionId]) {
-                    return {
-                      ...base,
-                      questionStartedAtMs: {
-                        ...base.questionStartedAtMs,
-                        [questionId]: now,
-                      },
-                    };
-                  }
-                  return base;
-                });
-                return;
-              }
+          <div className="space-y-3">
+            {isPreviewMode && questions.length > 1 && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-4 py-2.5">
+                <span className="text-xs font-semibold text-slate-600">
+                  Pilih Soal Simulasi ({previewQuestionIdx + 1}/{questions.length})
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {questions.map((q, idx) => (
+                    <button
+                      key={q.id}
+                      type="button"
+                      onClick={() => {
+                        setQuizCompletedView(false);
+                        setPreviewQuestionIdx(idx);
+                        setPreviewQuizProgress((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                questionStartedAtMs: {
+                                  ...prev.questionStartedAtMs,
+                                  [q.id]: prev.questionStartedAtMs[q.id] ?? Date.now(),
+                                },
+                              }
+                            : prev
+                        );
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold ${
+                        idx === previewQuestionIdx && !quizCompletedView
+                          ? 'bg-violet-700 text-white'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      Soal {idx + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
-              const targetQuizId =
-                session?.activeQuizId || activeQuizSet?.id || activeQuizQuestions[0]?.quizId;
-              if (!targetQuizId) return;
-              const res = await startParticipantQuizAttempt({
-                eventId: activeEvent.id,
-                quizId: targetQuizId,
-                participantId: selectedParticipant.id,
-                questionId,
-              });
-              setMyQuizAttempt(res.attempt);
-            }}
-            isPreviewMode={isPreviewMode}
-            previewQuestionsMeta={isPreviewMode ? DEMO_QUESTIONS : undefined}
-            onPreviewAnswerRecorded={(ans) => {
-              setQuizAnswers((prev) => [...prev, ans]);
-              setLeaderboard((prev) => {
-                const found = prev.find((l) => l.participantId === selectedParticipant.id);
-                if (found) {
-                  return prev.map((l) =>
-                    l.participantId === selectedParticipant.id
-                      ? {
-                          ...l,
-                          quizPoints: l.quizPoints + ans.totalPoints,
-                          speedBonusTotal: l.speedBonusTotal + ans.speedBonus,
-                          totalPoints: l.totalPoints + ans.totalPoints,
-                        }
-                      : l
-                  );
+            {!isPreviewMode && session?.quizState === 'idle' ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center">
+                <HelpCircle className="w-10 h-10 text-violet-600 mx-auto mb-3" />
+                <h2 className="text-lg font-bold text-slate-900">Menunggu Kuis Dimulai</h2>
+                <p className="text-sm text-slate-600 mt-1">
+                  Pemateri akan segera membuka sesi kuis{activeQuiz ? ` "${activeQuiz.title}"` : ''}.
+                </p>
+              </div>
+            ) : !isPreviewMode && session?.quizState === 'paused' ? (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-10 text-center space-y-2">
+                <PauseCircle className="w-10 h-10 text-amber-600 mx-auto" />
+                <h2 className="text-lg font-bold text-amber-950">
+                  Kuis Dihentikan Sementara
+                </h2>
+                <p className="text-sm text-amber-900 max-w-md mx-auto">
+                  Pemateri sedang menjeda sesi kuis. Mohon tunggu sebentar hingga kuis dilanjutkan kembali.
+                </p>
+              </div>
+            ) : (!isPreviewMode && session?.quizState === 'closed') || quizCompletedView ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+                  <div>
+                    <div className="text-xs font-semibold text-violet-700">
+                      {!isPreviewMode && session?.quizState === 'closed'
+                        ? 'Kuis Ditutup oleh Pemateri'
+                        : 'Seluruh Soal Selesai Dikerjakan'}
+                    </div>
+                    <h2 className="text-xl font-bold text-slate-900 mt-0.5">
+                      Ringkasan Hasil Kuis Anda
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
+                      <div className="text-[11px] font-semibold text-emerald-700">Benar</div>
+                      <div className="text-lg font-extrabold font-mono-nums text-emerald-900">
+                        {myQuizSummary.correctCount}/{myQuizSummary.totalQuestions}
+                      </div>
+                    </div>
+                    <div className="px-4 py-2 rounded-xl bg-violet-50 border border-violet-200 text-center">
+                      <div className="text-[11px] font-semibold text-violet-700">Total Poin</div>
+                      <div className="text-lg font-extrabold font-mono-nums text-violet-900">
+                        +{myQuizSummary.totalPoints}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  {myQuizSummary.questions.map((q, idx) => {
+                    const ans = myQuizSummary.answersByQuestion.get(q.id);
+                    return (
+                      <div
+                        key={q.id}
+                        className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-500">
+                            Soal {idx + 1}
+                          </div>
+                          <div className="text-sm font-bold text-slate-900 break-words">{q.prompt}</div>
+                          {ans && (
+                            <div className="text-xs text-slate-600 mt-1 break-words">
+                              Jawaban Anda: <span className="font-semibold">{ans.answer}</span>
+                              {ans.correctAnswer && !ans.isCorrect && (
+                                <span className="text-emerald-700 font-semibold">
+                                  {' '}· Kunci: {ans.correctAnswer}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        <div className="shrink-0 text-left sm:text-right">
+                          {ans ? (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold font-mono-nums ${
+                                ans.isCorrect
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              {ans.isCorrect ? `+${ans.totalPoints} poin` : 'Belum tepat'}
+                            </span>
+                          ) : (
+                            <span className="inline-flex px-2.5 py-1 rounded-lg bg-slate-200 text-slate-600 text-xs font-semibold">
+                              Belum dijawab
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {isPreviewMode && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuizCompletedView(false);
+                        setPreviewQuestionIdx(0);
+                      }}
+                      className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Tinjau Ulang Soal Simulasi
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <QuizArena
+                eventId={activeEvent.id}
+                session={
+                  isPreviewMode
+                    ? { ...DEMO_SESSION, quizState: 'open', quizStartedAtMs: Date.now() }
+                    : session!
                 }
-                return [
-                  ...prev,
-                  {
-                    id: `demo-lb-${selectedParticipant.id}`,
-                    eventId: activeEvent.id,
-                    participantId: selectedParticipant.id,
-                    fullName: selectedParticipant.fullName,
-                    institution: selectedParticipant.institution,
-                    quizPoints: ans.totalPoints,
-                    speedBonusTotal: ans.speedBonus,
-                    gamePoints: 0,
-                    totalPoints: ans.totalPoints,
-                  },
-                ];
-              });
-            }}
-            onHostReaction={(isCorrect) => {
-              if (isPreviewMode) {
-                setPreviewHostOverride({
-                  text: isCorrect
-                    ? 'Luar biasa! Jawaban Anda benar dan poin kecepatan sudah ditambahkan!'
-                    : 'Belum tepat. Jangan menyerah, masih ada kesempatan berikutnya!',
-                  expression: isCorrect ? 'celebrating' : 'encouraging',
-                });
-              }
-            }}
-          />
+                question={activeQuestion}
+                questionIndex={effectiveQuestionIdx}
+                totalQuestions={
+                  isPreviewMode ? questions.length : activeQuizQuestions.length
+                }
+                participant={selectedParticipant}
+                existingAnswer={myAnswer}
+                durationMode={
+                  isPreviewMode
+                    ? DEMO_QUIZ_SET.durationMode || 'per_question'
+                    : session?.quizDurationMode || activeQuiz?.durationMode || 'per_question'
+                }
+                sessionDurationSeconds={
+                  isPreviewMode
+                    ? DEMO_QUIZ_SET.sessionDurationSeconds || 120
+                    : session?.quizSessionDurationSeconds ||
+                      activeQuiz?.sessionDurationSeconds ||
+                      180
+                }
+                quizProgress={isPreviewMode ? previewQuizProgress : myQuizProgress}
+                isFirstQuestion={effectiveQuestionIdx === 0}
+                hasNextQuestion={
+                  effectiveQuestionIdx <
+                  (isPreviewMode ? questions.length : activeQuizQuestions.length) - 1
+                }
+                onNextQuestion={() => {
+                  const list = isPreviewMode ? questions : activeQuizQuestions;
+                  const nextIdx = effectiveQuestionIdx + 1;
+                  const nextQ = list[nextIdx];
+                  if (!nextQ) {
+                    setQuizCompletedView(true);
+                    return;
+                  }
+                  if (isPreviewMode) {
+                    setPreviewQuestionIdx(nextIdx);
+                    setPreviewQuizProgress((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            questionStartedAtMs: {
+                              ...prev.questionStartedAtMs,
+                              [nextQ.id]: prev.questionStartedAtMs[nextQ.id] ?? Date.now(),
+                            },
+                          }
+                        : prev
+                    );
+                  } else {
+                    setParticipantQuestionIdx(nextIdx);
+                    enterParticipantQuiz({
+                      eventId: activeEvent.id,
+                      quizId: activeQuizId,
+                      participantId: selectedParticipant.id,
+                      questionId: nextQ.id,
+                    })
+                      .then((res) => setMyQuizProgress(res.progress))
+                      .catch(() => {});
+                  }
+                }}
+                onFinishQuiz={() => setQuizCompletedView(true)}
+                isPreviewMode={isPreviewMode}
+                previewQuestionMeta={
+                  isPreviewMode
+                    ? DEMO_QUESTIONS.find((dq) => dq.id === activeQuestion?.id)
+                    : undefined
+                }
+                onPreviewAnswerRecorded={(ans) => {
+                  setQuizAnswers((prev) => [...prev, ans]);
+                  setLeaderboard((prev) => {
+                    const found = prev.find((l) => l.participantId === selectedParticipant.id);
+                    if (found) {
+                      return prev.map((l) =>
+                        l.participantId === selectedParticipant.id
+                          ? {
+                              ...l,
+                              quizPoints: l.quizPoints + ans.totalPoints,
+                              speedBonusTotal: l.speedBonusTotal + ans.speedBonus,
+                              totalPoints: l.totalPoints + ans.totalPoints,
+                            }
+                          : l
+                      );
+                    }
+                    return [
+                      ...prev,
+                      {
+                        id: `demo-lb-${selectedParticipant.id}`,
+                        eventId: activeEvent.id,
+                        participantId: selectedParticipant.id,
+                        fullName: selectedParticipant.fullName,
+                        institution: selectedParticipant.institution,
+                        quizPoints: ans.totalPoints,
+                        speedBonusTotal: ans.speedBonus,
+                        gamePoints: 0,
+                        totalPoints: ans.totalPoints,
+                      },
+                    ];
+                  });
+                }}
+                onHostReaction={(isCorrect) => {
+                  if (isPreviewMode) {
+                    setPreviewHostOverride({
+                      text: isCorrect
+                        ? 'Luar biasa! Jawaban Anda benar dan poin kecepatan sudah ditambahkan!'
+                        : 'Belum tepat. Jangan menyerah, masih ada kesempatan berikutnya!',
+                      expression: isCorrect ? 'celebrating' : 'encouraging',
+                    });
+                  }
+                }}
+              />
+            )}
+          </div>
         )}
 
         {currentMode === 'game' && (

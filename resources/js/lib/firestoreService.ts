@@ -12,11 +12,12 @@ import type {
   LeaderboardEntry,
   LiveSession,
   Participant,
-  ParticipantQuizAttempt,
+  ParticipantQuizProgress,
   ParticipantSession,
   PresentationDeck,
   PresentationSlide,
   QuizAnswer,
+  QuizDurationMode,
   QuizQuestion,
   QuizQuestionKey,
   QuizSet,
@@ -104,7 +105,6 @@ export const DEFAULT_AUDIO_SLOTS: Array<{ slot: AudioSlot; title: string }> = [
 interface RoomCachePayload {
   unchanged?: boolean;
   version?: number;
-  serverNowMs?: number;
   participants?: Participant[];
   session?: LiveSession | null;
   slides?: PresentationSlide[];
@@ -117,7 +117,7 @@ interface RoomCachePayload {
   gameResults?: GameResult[];
   myGameResults?: GameResult[];
   myQuizAnswers?: QuizAnswer[];
-  myQuizAttempt?: ParticipantQuizAttempt | null;
+  myQuizProgress?: ParticipantQuizProgress | null;
   leaderboard?: LeaderboardEntry[];
   dialogs?: CharacterDialog[];
   audioAssets?: AudioAsset[];
@@ -130,6 +130,7 @@ interface EventHub {
   version: number | null;
   participantId: string | null;
   inFlight: boolean;
+  pendingRefresh: boolean;
 }
 
 const eventHubs = new Map<string, EventHub>();
@@ -160,10 +161,15 @@ function ensureVisibilityListener() {
 
 async function fetchHubData(eventId: string, force = false) {
   const hub = eventHubs.get(eventId);
-  if (!hub || hub.inFlight || hub.listeners.size === 0) return;
+  if (!hub || hub.listeners.size === 0) return;
+  if (hub.inFlight) {
+    if (force) hub.pendingRefresh = true;
+    return;
+  }
   if (!force && backgroundPollingPauseDepth > 0) return;
   if (!force && typeof document !== 'undefined' && document.hidden) return;
   hub.inFlight = true;
+  hub.pendingRefresh = false;
   try {
     const isAdmin = Boolean(getLaravelBootUser());
     const sinceParam =
@@ -199,7 +205,25 @@ async function fetchHubData(eventId: string, force = false) {
     // ignore transient polling error
   } finally {
     hub.inFlight = false;
+    if (hub.pendingRefresh) {
+      hub.pendingRefresh = false;
+      void fetchHubData(eventId, true);
+    }
   }
+}
+
+function patchHubCache(eventId: string, updater: (prev: RoomCachePayload) => RoomCachePayload) {
+  const hub = eventHubs.get(eventId);
+  if (!hub || !hub.lastData) return;
+  const nextData = updater(hub.lastData);
+  hub.lastData = nextData;
+  hub.listeners.forEach((fn) => {
+    try {
+      fn(nextData);
+    } catch {
+      // ignore listener error
+    }
+  });
 }
 
 function refreshEventHub(eventId: string) {
@@ -255,6 +279,7 @@ function subscribeHub(
       version: null,
       participantId,
       inFlight: false,
+      pendingRefresh: false,
     };
     eventHubs.set(eventId, hub);
   }
@@ -561,10 +586,16 @@ export function subscribeSession(eventId: string, cb: (session: LiveSession | nu
 }
 
 export async function updateLiveSession(eventId: string, patch: Partial<LiveSession>): Promise<void> {
-  await apiFetch(`/app-api/admin/events/${eventId}/live-session`, {
-    method: 'POST',
-    body: JSON.stringify(patch),
-  });
+  const res = await apiFetch<{ ok?: boolean; session?: LiveSession }>(
+    `/app-api/admin/events/${eventId}/live-session`,
+    {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    }
+  );
+  if (res?.session) {
+    patchHubCache(eventId, (prev) => ({ ...prev, session: res.session }));
+  }
   refreshEventHub(eventId);
 }
 
@@ -811,18 +842,21 @@ export async function createQuizSet(input: Omit<QuizSet, 'id' | 'createdAt'>): P
 }
 
 export async function updateQuizSet(
-  input: Pick<QuizSet, 'id' | 'eventId'> &
-    Partial<Pick<QuizSet, 'title' | 'description' | 'speedFormula' | 'durationMode' | 'sessionDurationSeconds'>>
-): Promise<QuizSet> {
-  const res = await apiFetch<{ id: string; quiz: QuizSet }>(
-    `/app-api/admin/events/${input.eventId}/quizzes`,
-    {
-      method: 'POST',
-      body: JSON.stringify(input),
-    }
-  );
-  refreshEventHub(input.eventId);
-  return res.quiz;
+  quizId: string,
+  eventId: string,
+  patch: Partial<Pick<QuizSet, 'title' | 'speedFormula' | 'durationMode' | 'sessionDurationSeconds'>>
+): Promise<void> {
+  const res = await apiFetch<{ ok?: boolean; quiz?: QuizSet }>(`/app-api/admin/quizzes/${quizId}`, {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  });
+  if (res?.quiz) {
+    patchHubCache(eventId, (prev) => ({
+      ...prev,
+      quizzes: (prev.quizzes || []).map((q) => (q.id === quizId ? res.quiz! : q)),
+    }));
+  }
+  refreshEventHub(eventId);
 }
 
 export async function saveQuizQuestion(
@@ -857,44 +891,6 @@ export function subscribeQuestionAnswers(eventId: string, cb: (answers: QuizAnsw
   });
 }
 
-export function subscribeParticipantQuizAnswers(
-  eventId: string,
-  participantId: string,
-  cb: (answers: QuizAnswer[]) => void
-): () => void {
-  return subscribeHub(eventId, participantId, (d) => {
-    const list = d.myQuizAnswers || d.quizAnswers || [];
-    cb(list.filter((a) => a.participantId === participantId));
-  });
-}
-
-export function subscribeMyQuizAttempt(
-  eventId: string,
-  participantId: string,
-  cb: (attempt: ParticipantQuizAttempt | null) => void
-): () => void {
-  return subscribeHub(eventId, participantId, (d) => {
-    if ('myQuizAttempt' in d) {
-      cb(d.myQuizAttempt ?? null);
-    }
-  });
-}
-
-export async function startParticipantQuizAttempt(params: {
-  eventId: string;
-  quizId: string;
-  participantId: string;
-  questionId?: string;
-}): Promise<{ attempt: ParticipantQuizAttempt; serverNowMs: number }> {
-  return apiFetch<{ attempt: ParticipantQuizAttempt; serverNowMs: number }>(
-    '/app-api/participant/quiz/start',
-    {
-      method: 'POST',
-      body: JSON.stringify(params),
-    }
-  );
-}
-
 export function subscribeParticipantQuestionAnswer(
   questionId: string,
   participantId: string,
@@ -911,6 +907,50 @@ export function subscribeParticipantQuestionAnswer(
     const found = list.find((a) => a.questionId === questionId && a.participantId === participantId) ?? null;
     cb(found);
   });
+}
+
+export function subscribeParticipantQuizAnswers(
+  eventId: string,
+  participantId: string,
+  cb: (answers: QuizAnswer[]) => void
+): () => void {
+  return subscribeHub(eventId, participantId, (d) => {
+    if (d.myQuizAnswers) {
+      cb(d.myQuizAnswers);
+    } else if (d.quizAnswers) {
+      cb(d.quizAnswers.filter((a) => a.participantId === participantId));
+    }
+  });
+}
+
+export function subscribeParticipantQuizProgress(
+  eventId: string,
+  participantId: string,
+  cb: (progress: ParticipantQuizProgress | null) => void
+): () => void {
+  return subscribeHub(eventId, participantId, (d) => {
+    if ('myQuizProgress' in d) {
+      cb(d.myQuizProgress ?? null);
+    }
+  });
+}
+
+export async function enterParticipantQuiz(params: {
+  eventId: string;
+  quizId: string;
+  participantId: string;
+  questionId?: string;
+}): Promise<{ progress: ParticipantQuizProgress; serverNowMs: number }> {
+  const res = await apiFetch<{
+    ok: boolean;
+    progress: ParticipantQuizProgress;
+    serverNowMs: number;
+  }>('/app-api/participant/quiz/enter', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  refreshEventHub(params.eventId);
+  return { progress: res.progress, serverNowMs: res.serverNowMs };
 }
 
 export interface ServerQuizSubmitResult {
@@ -1027,6 +1067,38 @@ export async function resetEventLeaderboard(eventId: string): Promise<void> {
     method: 'POST',
   });
   refreshEventHub(eventId);
+}
+
+export async function restartEventQuiz(
+  eventId: string,
+  params?: {
+    quizId?: string;
+    syncImmediate?: boolean;
+    durationMode?: QuizDurationMode;
+    sessionDurationSeconds?: number;
+  }
+): Promise<LiveSession | null> {
+  const res = await apiFetch<{ ok?: boolean; session?: LiveSession }>(
+    `/app-api/admin/events/${eventId}/quiz/restart`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params ?? {}),
+    }
+  );
+  const targetQuizId = params?.quizId || res?.session?.activeQuizId || '';
+  patchHubCache(eventId, (prev) => {
+    const keepAnswer = (ans: QuizAnswer) =>
+      Boolean(targetQuizId) && ans.quizId !== targetQuizId;
+    return {
+      ...prev,
+      ...(res?.session ? { session: res.session } : {}),
+      ...(prev.quizAnswers ? { quizAnswers: prev.quizAnswers.filter(keepAnswer) } : {}),
+      ...(prev.myQuizAnswers ? { myQuizAnswers: prev.myQuizAnswers.filter(keepAnswer) } : {}),
+      myQuizProgress: null,
+    };
+  });
+  refreshEventHub(eventId);
+  return res?.session ?? null;
 }
 
 // ---------------------------------------------------------------------------

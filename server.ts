@@ -2627,10 +2627,119 @@ async function createServer() {
     res.json({ ok: true, gameConfig: cfg });
   });
 
+  app.post('/app-api/admin/events/:eventId/quiz/restart', requireStaff, (req, res) => {
+    const eventId = String(req.params.eventId);
+    if (!events.has(eventId)) {
+      res.status(404).json({ message: 'Kegiatan tidak ditemukan.' });
+      return;
+    }
+    seedEventDefaults(eventId);
+    const current = liveSessions.get(eventId)!;
+    const body = (req.body || {}) as {
+      quizId?: string;
+      syncImmediate?: boolean;
+      durationMode?: QuizDurationMode;
+      sessionDurationSeconds?: number;
+    };
+
+    const eventQuizzes = Array.from(quizzes.values()).filter((qz) => qz.eventId === eventId);
+    const targetQuizId = String(body.quizId || current.activeQuizId || eventQuizzes[0]?.id || '');
+    const orderedQuestions = getQuizQuestionsOrdered(eventId, targetQuizId || undefined);
+    const questionIdSet = new Set(orderedQuestions.map((q) => q.id));
+
+    for (const [k, ans] of quizAnswers) {
+      if (
+        ans.eventId === eventId &&
+        (!targetQuizId || ans.quizId === targetQuizId || questionIdSet.has(ans.questionId))
+      ) {
+        quizAnswers.delete(k);
+      }
+    }
+
+    if (targetQuizId) {
+      clearQuizProgressForQuiz(eventId, targetQuizId);
+    } else {
+      for (const [k, p] of participantQuizProgress) {
+        if (p.eventId === eventId) participantQuizProgress.delete(k);
+      }
+    }
+
+    const remainingTotals = new Map<string, { quizPoints: number; speedBonusTotal: number }>();
+    for (const ans of quizAnswers.values()) {
+      if (ans.eventId !== eventId) continue;
+      const cur = remainingTotals.get(ans.participantId) || { quizPoints: 0, speedBonusTotal: 0 };
+      cur.quizPoints += ans.totalPoints;
+      cur.speedBonusTotal += ans.speedBonus;
+      remainingTotals.set(ans.participantId, cur);
+    }
+
+    for (const entry of leaderboardEntries.values()) {
+      if (entry.eventId !== eventId) continue;
+      const agg = remainingTotals.get(entry.participantId) || { quizPoints: 0, speedBonusTotal: 0 };
+      entry.quizPoints = agg.quizPoints;
+      entry.speedBonusTotal = agg.speedBonusTotal;
+      entry.totalPoints = entry.quizPoints + entry.gamePoints;
+      entry.updatedAt = new Date().toISOString();
+    }
+
+    const targetQuiz = targetQuizId ? quizzes.get(targetQuizId) : undefined;
+    const syncImmediate =
+      typeof body.syncImmediate === 'boolean'
+        ? body.syncImmediate
+        : current.quizSyncImmediate !== false;
+    const durationMode: QuizDurationMode =
+      (body.durationMode || current.quizDurationMode || targetQuiz?.durationMode) === 'per_session'
+        ? 'per_session'
+        : 'per_question';
+    const sessionDurationSeconds = Math.max(
+      10,
+      Math.min(
+        7200,
+        Math.round(
+          Number(
+            body.sessionDurationSeconds ??
+              current.quizSessionDurationSeconds ??
+              targetQuiz?.sessionDurationSeconds ??
+              180
+          ) || 180
+        )
+      )
+    );
+    const nowMs = Date.now();
+
+    const next: LiveSession = {
+      ...current,
+      eventId,
+      mode: 'quiz',
+      sessionStatus: 'live',
+      activeQuizId: targetQuizId || undefined,
+      activeQuestionId: orderedQuestions[0]?.id,
+      quizState: 'open',
+      quizStartedAtMs: nowMs + (syncImmediate ? 3000 : 0),
+      quizPausedAtMs: undefined,
+      quizChallengeToken: randomToken(12),
+      quizSyncImmediate: syncImmediate,
+      quizDurationMode: durationMode,
+      quizSessionDurationSeconds: sessionDurationSeconds,
+      musicTrack: 'quiz',
+      hostSpeaker: 'both',
+      hostExpression: 'encouraging',
+      hostDialogText: syncImmediate
+        ? 'Kuis dimulai ulang! Semua peserta dipersilakan menjawab kembali dari soal pertama!'
+        : 'Kuis dimulai ulang! Masuk ruang kuis untuk menjawab kembali dari soal pertama!',
+      updatedAt: new Date().toISOString(),
+    };
+
+    liveSessions.set(eventId, next);
+    bumpEventVersion(eventId);
+    res.json({ ok: true, session: next });
+  });
+
   app.post('/app-api/admin/events/:eventId/leaderboard/reset', requireStaff, (req, res) => {
     const eventId = String(req.params.eventId);
     for (const [k, v] of quizAnswers) if (v.eventId === eventId) quizAnswers.delete(k);
     for (const [k, v] of gameResults) if (v.eventId === eventId) gameResults.delete(k);
+    for (const [k, v] of participantQuizProgress) if (v.eventId === eventId) participantQuizProgress.delete(k);
     for (const entry of leaderboardEntries.values()) {
       if (entry.eventId === eventId) {
         entry.quizPoints = 0;
@@ -2725,6 +2834,14 @@ async function createServer() {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
+    });
+    app.use((req, res, next) => {
+      if (!req.path.startsWith('/node_modules/.vite/')) {
+        delete req.headers['if-none-match'];
+        delete req.headers['if-modified-since'];
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
+      next();
     });
     app.use(vite.middlewares);
   }

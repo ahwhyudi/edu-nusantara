@@ -79,7 +79,7 @@ Route::prefix('app-api')->group(function () {
     Route::post('/participant/verify-pin', [AppApiController::class, 'verifyParticipantPin']);
     Route::post('/participant/presence', [AppApiController::class, 'setParticipantPresence']);
     Route::get('/events/{event}/room-state', [AppApiController::class, 'roomState']);
-    Route::post('/participant/quiz/start', [AppApiController::class, 'startQuizAttempt']);
+    Route::post('/participant/quiz/enter', [AppApiController::class, 'enterParticipantQuiz']);
     Route::post('/participant/quiz/submit', [AppApiController::class, 'submitQuizAnswer']);
     Route::post('/participant/game/submit', [AppApiController::class, 'submitGameResult']);
     Route::get('/presentation/capabilities', [AppApiController::class, 'presentationCapabilities']);
@@ -116,10 +116,12 @@ Route::prefix('app-api')->group(function () {
         Route::delete('/admin/decks/{deck}', [AppApiController::class, 'deleteDeck']);
 
         Route::post('/admin/events/{event}/quizzes', [AppApiController::class, 'createQuiz']);
+        Route::put('/admin/quizzes/{quiz}', [AppApiController::class, 'updateQuiz']);
         Route::post('/admin/events/{event}/questions', [AppApiController::class, 'saveQuestion']);
         Route::delete('/admin/questions/{question}', [AppApiController::class, 'deleteQuestion']);
 
         Route::post('/admin/events/{event}/coding-game', [AppApiController::class, 'saveCodingGameConfig']);
+        Route::post('/admin/events/{event}/quiz/restart', [AppApiController::class, 'restartQuiz']);
         Route::post('/admin/events/{event}/leaderboard/reset', [AppApiController::class, 'resetLeaderboard']);
         Route::post('/admin/events/{event}/dialogs', [AppApiController::class, 'saveDialog']);
         Route::post('/admin/events/{event}/audio', [AppApiController::class, 'saveAudio']);

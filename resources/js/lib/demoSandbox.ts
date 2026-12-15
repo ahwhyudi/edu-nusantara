@@ -110,7 +110,7 @@ export const DEMO_QUIZ_SET: QuizSet = {
   description: 'Kuis uji coba dengan penilaian server-side & bonus kecepatan.',
   speedFormula: 'linear',
   durationMode: 'per_question',
-  sessionDurationSeconds: 300,
+  sessionDurationSeconds: 120,
 };
 
 export const DEMO_QUESTIONS: Array<QuizQuestion & { correctAnswer: string; explanation: string }> = [
@@ -168,9 +168,9 @@ export const DEMO_SESSION: LiveSession = {
   activeQuizId: DEMO_QUIZ_SET.id,
   activeQuestionId: DEMO_QUESTIONS[0].id,
   quizState: 'idle',
-  quizSimultaneous: true,
+  quizSyncImmediate: true,
   quizDurationMode: 'per_question',
-  quizSessionDurationSeconds: 300,
+  quizSessionDurationSeconds: 120,
   activeGameLevelId: 'level-1',
   gameState: 'open',
   leaderboardVisible: true,
