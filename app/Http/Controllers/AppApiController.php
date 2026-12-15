@@ -1129,99 +1129,186 @@ class AppApiController extends Controller
     // -------------------------------------------------------------------------
     public function uploadStorage(Request $request): JsonResponse
     {
-        $uploadedFile = $request->file('file');
-        if (! $uploadedFile) {
-            return response()->json([
-                'message' => 'Berkas tidak diterima server (kemungkinan melebihi batas upload_max_filesize / post_max_size PHP).',
-            ], 422);
-        }
-        if (! $uploadedFile->isValid()) {
-            $errCode = $uploadedFile->getError();
-            if ($errCode === UPLOAD_ERR_INI_SIZE || $errCode === UPLOAD_ERR_FORM_SIZE) {
+        try {
+            $uploadedFile = $request->file('file');
+            if (! $uploadedFile) {
                 return response()->json([
-                    'message' => 'Ukuran potongan/berkas melebihi batas PHP server (upload_max_filesize).',
-                ], 413);
+                    'message' => 'Berkas tidak diterima server (kemungkinan melebihi batas upload_max_filesize / post_max_size PHP).',
+                ], 422);
             }
-            return response()->json([
-                'message' => 'Berkas unggahan gagal diproses oleh server: '.$uploadedFile->getErrorMessage(),
-            ], 422);
-        }
+            if (! $uploadedFile->isValid()) {
+                $errCode = $uploadedFile->getError();
+                if ($errCode === UPLOAD_ERR_INI_SIZE || $errCode === UPLOAD_ERR_FORM_SIZE) {
+                    return response()->json([
+                        'message' => 'Ukuran potongan/berkas melebihi batas PHP server (upload_max_filesize).',
+                    ], 413);
+                }
 
-        $request->validate([
-            'file' => ['required', 'file', 'max:51200'],
-            'path' => ['required', 'string', 'max:380'],
-            'uploadId' => ['nullable', 'string', 'max:80'],
-            'chunkIndex' => ['nullable', 'integer', 'min:0', 'max:500'],
-            'totalChunks' => ['nullable', 'integer', 'min:1', 'max:500'],
-        ]);
-
-        $rawPath = ltrim(str_replace('\\', '/', (string) $request->input('path')), '/');
-        if ($rawPath === '' || str_contains($rawPath, '..') || str_starts_with($rawPath, '.chunks')) {
-            return response()->json(['message' => 'Path penyimpanan tidak valid.'], 422);
-        }
-
-        $dir = dirname($rawPath);
-        $name = basename($rawPath);
-        $dir = ($dir === '.' || $dir === '') ? 'uploads' : $dir;
-        $targetRelative = $dir === '' ? $name : $dir.'/'.$name;
-
-        $uploadId = trim((string) $request->input('uploadId', ''));
-        if ($uploadId !== '') {
-            if (! preg_match('/^[a-zA-Z0-9_-]{8,80}$/', $uploadId)) {
-                return response()->json(['message' => 'ID sesi unggahan bertahap tidak valid.'], 422);
-            }
-            $chunkIndex = (int) $request->input('chunkIndex', -1);
-            $totalChunks = (int) $request->input('totalChunks', 0);
-            if ($totalChunks < 1 || $totalChunks > 500 || $chunkIndex < 0 || $chunkIndex >= $totalChunks) {
-                return response()->json(['message' => 'Metadata potongan unggahan tidak valid.'], 422);
-            }
-
-            $chunkDir = 'tmp_chunks/'.$uploadId;
-            $partName = sprintf('part_%05d.bin', $chunkIndex);
-            Storage::disk('local')->makeDirectory($chunkDir);
-            Storage::disk('local')->put($chunkDir.'/'.$partName, file_get_contents($uploadedFile->getRealPath()));
-
-            if ($chunkIndex < $totalChunks - 1) {
                 return response()->json([
-                    'partial' => true,
-                    'chunkIndex' => $chunkIndex,
-                    'totalChunks' => $totalChunks,
+                    'message' => 'Berkas unggahan gagal diproses oleh server: '.$uploadedFile->getErrorMessage(),
+                ], 422);
+            }
+
+            $request->validate([
+                'path' => ['required', 'string', 'max:380'],
+                'uploadId' => ['nullable', 'string', 'max:80'],
+                'chunkIndex' => ['nullable', 'integer', 'min:0', 'max:500'],
+                'totalChunks' => ['nullable', 'integer', 'min:1', 'max:500'],
+            ]);
+
+            if (($uploadedFile->getSize() ?: 0) > 51200 * 1024) {
+                return response()->json([
+                    'message' => 'Ukuran berkas melebihi batas maksimal 50 MB.',
+                ], 422);
+            }
+
+            $rawPath = ltrim(str_replace('\\', '/', (string) $request->input('path')), '/');
+            if ($rawPath === '' || str_contains($rawPath, '..') || str_starts_with($rawPath, '.chunks')) {
+                return response()->json(['message' => 'Path penyimpanan tidak valid.'], 422);
+            }
+
+            $dir = dirname($rawPath);
+            $name = basename($rawPath);
+            $dir = ($dir === '.' || $dir === '') ? 'uploads' : $dir;
+            $targetRelative = $dir === '' ? $name : $dir.'/'.$name;
+
+            $uploadId = trim((string) $request->input('uploadId', ''));
+            if ($uploadId !== '') {
+                if (! preg_match('/^[a-zA-Z0-9_-]{8,80}$/', $uploadId)) {
+                    return response()->json(['message' => 'ID sesi unggahan bertahap tidak valid.'], 422);
+                }
+                $chunkIndex = (int) $request->input('chunkIndex', -1);
+                $totalChunks = (int) $request->input('totalChunks', 0);
+                if ($totalChunks < 1 || $totalChunks > 500 || $chunkIndex < 0 || $chunkIndex >= $totalChunks) {
+                    return response()->json(['message' => 'Metadata potongan unggahan tidak valid.'], 422);
+                }
+
+                $chunkDir = 'tmp_chunks/'.$uploadId;
+                $chunkDirAbs = Storage::disk('local')->path($chunkDir);
+                if (! is_dir($chunkDirAbs)) {
+                    @mkdir($chunkDirAbs, 0775, true);
+                }
+                if (! is_dir($chunkDirAbs) || ! is_writable($chunkDirAbs)) {
+                    return response()->json([
+                        'message' => 'Direktori sementara storage/app/private tidak dapat ditulis oleh web server (jalankan chmod -R 775 storage dan sesuaikan chown).',
+                    ], 500);
+                }
+
+                $partName = sprintf('part_%05d.bin', $chunkIndex);
+                $realTmpPath = $uploadedFile->getRealPath();
+                $chunkBytes = $realTmpPath ? @file_get_contents($realTmpPath) : false;
+                if ($chunkBytes === false) {
+                    return response()->json([
+                        'message' => 'Gagal membaca berkas sementara di server PHP (periksa upload_tmp_dir / open_basedir / izin folder).',
+                    ], 500);
+                }
+
+                $partAbs = $chunkDirAbs.DIRECTORY_SEPARATOR.$partName;
+                if (@file_put_contents($partAbs, $chunkBytes) === false) {
+                    return response()->json([
+                        'message' => 'Server tidak dapat menulis potongan berkas ke storage/app/private (periksa izin chmod/chown folder storage).',
+                    ], 500);
+                }
+
+                if ($chunkIndex < $totalChunks - 1) {
+                    return response()->json([
+                        'partial' => true,
+                        'chunkIndex' => $chunkIndex,
+                        'totalChunks' => $totalChunks,
+                    ]);
+                }
+
+                $destAbsolute = Storage::disk('public')->path($targetRelative);
+                $destParent = dirname($destAbsolute);
+                if (! is_dir($destParent)) {
+                    @mkdir($destParent, 0775, true);
+                }
+                if (! is_dir($destParent) || ! is_writable($destParent)) {
+                    return response()->json([
+                        'message' => 'Direktori storage/app/public tidak dapat ditulis oleh web server (jalankan chmod -R 775 storage dan sesuaikan chown).',
+                    ], 500);
+                }
+
+                $outHandle = @fopen($destAbsolute, 'wb');
+                if ($outHandle === false) {
+                    return response()->json(['message' => 'Gagal membuka berkas tujuan di storage/app/public untuk penggabungan unggahan.'], 500);
+                }
+
+                try {
+                    for ($i = 0; $i < $totalChunks; $i++) {
+                        $pAbs = $chunkDirAbs.DIRECTORY_SEPARATOR.sprintf('part_%05d.bin', $i);
+                        if (! is_file($pAbs)) {
+                            return response()->json(['message' => 'Potongan berkas ke-'.($i + 1).' tidak ditemukan di server.'], 422);
+                        }
+                        $partContent = @file_get_contents($pAbs);
+                        if ($partContent === false) {
+                            return response()->json(['message' => 'Potongan berkas ke-'.($i + 1).' gagal dibaca dari penyimpanan sementara.'], 500);
+                        }
+                        fwrite($outHandle, $partContent);
+                    }
+                } finally {
+                    fclose($outHandle);
+                    for ($i = 0; $i < $totalChunks; $i++) {
+                        @unlink($chunkDirAbs.DIRECTORY_SEPARATOR.sprintf('part_%05d.bin', $i));
+                    }
+                    @rmdir($chunkDirAbs);
+                }
+
+                return response()->json([
+                    'downloadUrl' => PresentationProcessorService::publicStorageUrl($targetRelative),
+                    'storagePath' => $targetRelative,
                 ]);
             }
 
-            Storage::disk('public')->makeDirectory($dir);
             $destAbsolute = Storage::disk('public')->path($targetRelative);
-            $outHandle = fopen($destAbsolute, 'wb');
-            if ($outHandle === false) {
-                return response()->json(['message' => 'Gagal menulis file hasil unggahan di penyimpanan server.'], 500);
+            $publicDirAbs = dirname($destAbsolute);
+            if (! is_dir($publicDirAbs)) {
+                @mkdir($publicDirAbs, 0775, true);
+            }
+            if (! is_dir($publicDirAbs) || ! is_writable($publicDirAbs)) {
+                return response()->json([
+                    'message' => 'Direktori storage/app/public tidak dapat ditulis oleh web server (periksa izin chmod/chown folder storage).',
+                ], 500);
             }
 
+            $moved = false;
             try {
-                for ($i = 0; $i < $totalChunks; $i++) {
-                    $partPath = $chunkDir.'/'.sprintf('part_%05d.bin', $i);
-                    if (! Storage::disk('local')->exists($partPath)) {
-                        return response()->json(['message' => 'Potongan berkas ke-'.($i + 1).' tidak ditemukan di server.'], 422);
-                    }
-                    fwrite($outHandle, Storage::disk('local')->get($partPath));
+                $uploadedFile->move($publicDirAbs, $name);
+                $moved = is_file($destAbsolute);
+            } catch (\Throwable) {
+                $moved = false;
+            }
+
+            if (! $moved) {
+                $realTmpPath = $uploadedFile->getRealPath();
+                $bytes = $realTmpPath ? @file_get_contents($realTmpPath) : false;
+                if ($bytes === false || @file_put_contents($destAbsolute, $bytes) === false) {
+                    return response()->json([
+                        'message' => 'Gagal menulis berkas ke storage/app/public. Pastikan izin tulis & ruang disk server mencukupi.',
+                    ], 500);
                 }
-            } finally {
-                fclose($outHandle);
-                Storage::disk('local')->deleteDirectory($chunkDir);
             }
 
             return response()->json([
                 'downloadUrl' => PresentationProcessorService::publicStorageUrl($targetRelative),
                 'storagePath' => $targetRelative,
             ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            try {
+                report($e);
+            } catch (\Throwable) {
+                // ignore if storage/logs is not writable
+            }
+
+            return response()->json([
+                'message' => 'Gagal menyimpan berkas di server: '.$e->getMessage(),
+            ], 500);
         }
-
-        Storage::disk('public')->makeDirectory($dir);
-        $storedPath = $uploadedFile->storeAs($dir, $name, 'public');
-
-        return response()->json([
-            'downloadUrl' => PresentationProcessorService::publicStorageUrl($storedPath),
-            'storagePath' => $storedPath,
-        ]);
     }
 
     public function deleteStorage(Request $request): JsonResponse
@@ -1246,6 +1333,12 @@ class AppApiController extends Controller
 
     public function convertPptx(Request $request): JsonResponse
     {
+        if (! class_exists(\ZipArchive::class)) {
+            return response()->json([
+                'error' => 'Ekstensi PHP zip (ZipArchive) belum aktif di server produksi. Aktifkan php-zip lalu reload PHP/web server.',
+            ], 500);
+        }
+
         $request->validate([
             'file' => ['required', 'file', 'max:51200'],
         ]);
@@ -2022,12 +2115,12 @@ class AppApiController extends Controller
 
             $deck = PresentationDeck::create([
                 'event_id' => $event->id,
-                'title' => trim($data['deckTitle']),
-                'file_name' => $data['fileName'],
+                'title' => Str::limit(trim($data['deckTitle']), 160, ''),
+                'file_name' => Str::limit($data['fileName'], 200, ''),
                 'file_type' => $data['fileType'],
                 'file_size_bytes' => (int) $data['fileSizeBytes'],
-                'original_file_path' => $data['storagePath'],
-                'original_file_url' => $data['originalFileUrl'],
+                'original_file_path' => Str::limit($data['storagePath'], 400, ''),
+                'original_file_url' => Str::limit($data['originalFileUrl'], 500, ''),
                 'conversion_engine' => $data['conversionEngine'],
                 'page_count' => count($data['pages']),
                 'published' => true,
@@ -2038,23 +2131,26 @@ class AppApiController extends Controller
             $firstSlide = null;
 
             foreach ($data['pages'] as $idx => $p) {
+                $rawTitle = trim((string) ($p['title'] ?? 'Slide '.($idx + 1))) ?: 'Slide '.($idx + 1);
                 $slide = PresentationSlide::create([
                     'event_id' => $event->id,
                     'source_deck_id' => $deck->id,
                     'order_index' => $startOrder + $idx,
                     'template' => ! empty($p['renderAsTemplate']) ? ($idx === 0 ? 'cover' : 'main') : 'image_explain',
                     'render_mode' => ! empty($p['renderAsTemplate']) ? 'template' : 'image_slide',
-                    'title' => trim((string) ($p['title'] ?? 'Slide '.($idx + 1))) ?: 'Slide '.($idx + 1),
+                    'title' => Str::limit($rawTitle, 160, ''),
                     'body_text' => (string) ($p['bodyText'] ?? ''),
-                    'image_url' => $p['imageUrl'] ?? null,
-                    'thumbnail_url' => $p['thumbnailUrl'] ?? ($p['imageUrl'] ?? null),
-                    'bg_color' => $p['bgColor'] ?? '#1E1B4B',
+                    'image_url' => isset($p['imageUrl']) ? Str::limit((string) $p['imageUrl'], 500, '') : null,
+                    'thumbnail_url' => isset($p['thumbnailUrl'])
+                        ? Str::limit((string) $p['thumbnailUrl'], 500, '')
+                        : (isset($p['imageUrl']) ? Str::limit((string) $p['imageUrl'], 500, '') : null),
+                    'bg_color' => Str::limit((string) ($p['bgColor'] ?? '#1E1B4B'), 20, ''),
                     'text_color' => '#FFFFFF',
-                    'module_title' => trim($data['deckTitle']),
+                    'module_title' => Str::limit(trim($data['deckTitle']), 120, ''),
                     'page_number' => (int) ($p['pageNumber'] ?? ($idx + 1)),
                     'aspect_ratio' => (float) ($p['aspectRatio'] ?? 1.777),
-                    'attachment_label' => 'Unduh File Asli ('.strtoupper($data['fileType']).')',
-                    'attachment_url' => $data['originalFileUrl'],
+                    'attachment_label' => Str::limit('Unduh File Asli ('.strtoupper($data['fileType']).')', 120, ''),
+                    'attachment_url' => Str::limit($data['originalFileUrl'], 500, ''),
                     'host_speaker' => 'A',
                 ]);
                 if (! $firstSlide) {
