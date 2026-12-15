@@ -281,7 +281,7 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
         <div
           aria-live="polite"
           aria-atomic="false"
-          className="fixed top-4 right-4 left-4 sm:left-auto sm:w-96 z-50 flex flex-col gap-2.5 pointer-events-none"
+          className="fixed top-4 right-4 left-4 sm:left-auto sm:w-96 z-[60] flex flex-col gap-2.5 pointer-events-none"
         >
           {toasts.map((item) => {
             const style = TONE_STYLES[item.tone];
@@ -314,11 +314,11 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
                 </div>
 
                 <div className="min-w-0 flex-1 pt-0.5">
-                  <div className="text-sm font-bold text-slate-900 leading-snug">
+                  <div className="text-sm font-bold text-slate-900 leading-snug break-words">
                     {item.title}
                   </div>
                   {item.message && (
-                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed break-words">
                       {item.message}
                     </p>
                   )}
@@ -351,7 +351,7 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
       {/* Centered Interactive Confirmation & Alert Modal Popup */}
       {dialog && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px] animate-backdrop-in"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px] animate-backdrop-in"
           onClick={() => closeDialog(false)}
         >
           <div
@@ -360,30 +360,30 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
             aria-labelledby="feedback-modal-title"
             aria-describedby="feedback-modal-desc"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl shadow-slate-950/20 p-6 animate-modal-in"
+            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl shadow-slate-950/20 p-5 sm:p-6 animate-modal-in"
           >
-            <div className="flex items-start gap-4">
+            <div className="flex items-start gap-3 sm:gap-4">
               <div
-                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 ${
                   TONE_STYLES[dialog.tone].iconBg
                 }`}
               >
                 <ToneIcon
                   tone={dialog.tone}
-                  className={`w-6 h-6 ${TONE_STYLES[dialog.tone].iconText}`}
+                  className={`w-5 h-5 sm:w-6 sm:h-6 ${TONE_STYLES[dialog.tone].iconText}`}
                 />
               </div>
 
               <div className="min-w-0 flex-1">
                 <h2
                   id="feedback-modal-title"
-                  className="text-lg font-bold text-slate-900 leading-snug"
+                  className="text-lg font-bold text-slate-900 leading-snug break-words"
                 >
                   {dialog.title}
                 </h2>
                 <p
                   id="feedback-modal-desc"
-                  className="text-sm text-slate-600 mt-1.5 leading-relaxed"
+                  className="text-sm text-slate-600 mt-1.5 leading-relaxed break-words"
                 >
                   {dialog.message}
                 </p>
@@ -399,7 +399,7 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            <div className="mt-6 flex items-center justify-end gap-2.5">
+            <div className="mt-6 flex flex-wrap items-center justify-end gap-2.5">
               {dialog.mode === 'confirm' && (
                 <button
                   type="button"

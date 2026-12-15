@@ -166,7 +166,7 @@ export function PresentationStage({
     >
       {/* Top Metadata Strip */}
       <div
-        className="px-6 py-3.5 border-b flex items-center justify-between gap-4 shrink-0"
+        className="px-4 sm:px-6 py-3 sm:py-3.5 border-b flex flex-wrap items-center justify-between gap-2 sm:gap-4 shrink-0"
         style={{
           borderColor: isDarkBg ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.08)',
         }}
@@ -174,7 +174,7 @@ export function PresentationStage({
         <div className="flex flex-wrap items-center gap-2 text-xs font-medium min-w-0" style={{ color: subTextColor }}>
           {slide.moduleTitle && (
             <>
-              <span className="font-semibold truncate max-w-[260px]" style={{ color: textColor }}>
+              <span className="font-semibold truncate max-w-[180px] sm:max-w-[260px]" style={{ color: textColor }}>
                 {slide.moduleTitle}
               </span>
               <span aria-hidden="true">·</span>
@@ -195,9 +195,9 @@ export function PresentationStage({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
           {projectorMode && (onPrevSlide || onNextSlide) && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 disabled={!canPrev}
@@ -297,8 +297,8 @@ export function PresentationStage({
             />
           </div>
           {!projectorMode && safeAttachmentUrl && (
-            <div className="w-full flex items-center justify-between gap-3 mt-3 px-1">
-              <div className="text-xs font-medium text-slate-600 truncate">
+            <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 mt-3 px-1">
+              <div className="text-xs font-medium text-slate-600 truncate min-w-0">
                 {slide.title}
               </div>
               <a
@@ -306,7 +306,7 @@ export function PresentationStage({
                 target="_blank"
                 rel="noopener noreferrer"
                 download
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shrink-0 self-start sm:self-auto"
               >
                 <FileText className="w-3.5 h-3.5" />
                 {slide.attachmentLabel?.trim() || 'Unduh File Asli'}
@@ -318,17 +318,17 @@ export function PresentationStage({
       ) : (
         <div
           className={`flex-1 flex flex-col justify-center ${
-            projectorMode ? 'p-8 sm:p-14 lg:p-20' : 'p-6 sm:p-10 lg:p-12 min-h-[380px]'
+            projectorMode ? 'p-6 sm:p-14 lg:p-20' : 'p-5 sm:p-10 lg:p-12 min-h-[280px] sm:min-h-[380px]'
           }`}
         >
           <div
             className={`w-full mx-auto ${
               projectorMode ? 'max-w-6xl' : 'max-w-none'
-            } grid gap-8 items-center ${
+            } grid gap-6 sm:gap-8 items-center ${
               hasMedia ? 'lg:grid-cols-12' : isCenteredCover ? 'grid-cols-1 max-w-3xl text-center' : 'grid-cols-1 max-w-4xl'
             }`}
           >
-            <div className={hasMedia ? 'lg:col-span-7' : ''}>
+            <div className={hasMedia ? 'lg:col-span-7 min-w-0' : 'min-w-0'}>
               {slide.template === 'discussion' && (
                 <div className={`inline-flex items-center gap-2 text-xs font-semibold mb-3 ${isDarkBg ? 'text-blue-300' : 'text-blue-700'}`}>
                   <MessageSquare className="w-4 h-4" />

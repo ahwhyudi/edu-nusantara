@@ -197,7 +197,7 @@ export function PresenterModeView({
 
       {/* Main 2-Column Presenter Console */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        <div className="xl:col-span-8 space-y-4">
+        <div className="xl:col-span-8 min-w-0 space-y-4">
           <PresentationStage
             slide={currentSlide}
             slideIndex={activeIdx}
@@ -212,7 +212,7 @@ export function PresenterModeView({
 
           {/* Bottom Presenter Navigation Strip */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={activeIdx <= 0 || pushing}
@@ -284,7 +284,7 @@ export function PresenterModeView({
         </div>
 
         {/* Right Presenter Notes, Next Slide Cue, & Virtual Host Controls */}
-        <div className="xl:col-span-4 space-y-4">
+        <div className="xl:col-span-4 min-w-0 space-y-4">
           {/* Next Slide Cue */}
           <div className="bg-white border border-slate-200 rounded-2xl p-5">
             <div className="text-xs font-semibold text-slate-500 mb-2">
@@ -336,7 +336,7 @@ export function PresenterModeView({
               </div>
             </div>
 
-            <p className="text-sm text-slate-700 italic">
+            <p className="text-sm text-slate-700 italic break-words">
               {currentSlide.hostDialog?.trim()
                 ? `“${currentSlide.hostDialog}”`
                 : 'Tidak ada dialog TTS khusus pada slide ini.'}

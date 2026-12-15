@@ -163,30 +163,30 @@ function MainApp() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-slate-50 flex flex-col overflow-x-clip">
       {/* Top Bar Contract: 3 clean zones */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between gap-3 sm:gap-8">
           <a
             href="#beranda"
-            className="flex items-center gap-2.5 text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2 sm:gap-2.5 text-base sm:text-lg font-extrabold tracking-tight text-slate-900 min-w-0"
           >
             {sanitizeMediaUrl(appSettings.logoUrl) ? (
               <img
                 src={sanitizeMediaUrl(appSettings.logoUrl)}
                 alt={appSettings.appName}
                 referrerPolicy="no-referrer"
-                className="w-7 h-7 rounded-lg object-cover"
+                className="w-7 h-7 rounded-lg object-cover shrink-0"
               />
             ) : (
               <span
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-white text-xs font-bold"
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-white text-xs font-bold shrink-0"
                 style={{ backgroundColor: appSettings.primaryColor || '#6D28D9' }}
               >
                 NE
               </span>
             )}
-            <span>{appSettings.appName}</span>
+            <span className="truncate">{appSettings.appName}</span>
           </a>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
@@ -228,12 +228,12 @@ function MainApp() {
       </header>
 
       {/* Hero Split */}
-      <main id="beranda" className="flex-1">
+      <main id="beranda" className="flex-1 min-w-0">
         {/* Virtual Host Intro Stage */}
-        <section id="pemandu" className="max-w-7xl mx-auto px-6 py-10 lg:py-14">
+        <section id="pemandu" className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-10 lg:py-14">
           <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-slate-600">
-            <Bot className="w-4 h-4 text-violet-700" />
-            Pemandu Virtual 2D dengan Suara Bahasa Indonesia (Text-to-Speech)
+            <Bot className="w-4 h-4 text-violet-700 shrink-0" />
+            <span>Pemandu Virtual 2D dengan Suara Bahasa Indonesia (Text-to-Speech)</span>
           </div>
           <VirtualHostsStage
             hostAName={appSettings.hostAName}
@@ -245,9 +245,9 @@ function MainApp() {
             ttsRate={appSettings.defaultTtsRate ?? 1.0}
           />
         </section>
-        <section className="max-w-7xl mx-auto px-6 pb-14">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-            <div className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-7 sm:p-10 flex flex-col justify-between">
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 pb-10 sm:pb-14">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-stretch">
+            <div className="lg:col-span-6 min-w-0 bg-white border border-slate-200 rounded-2xl p-5 sm:p-10 flex flex-col justify-between">
               <div>
                 <div className="text-xs font-semibold text-violet-700 mb-3">
                   Pelatihan Guru Nasional · Sinkronisasi Real-Time
@@ -330,7 +330,7 @@ function MainApp() {
         </section>
 
         {/* 4-Column Feature Strip */}
-        <section id="fitur" className="max-w-7xl mx-auto px-6 pb-10">
+        <section id="fitur" className="max-w-7xl mx-auto px-4 sm:px-6 pb-10">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <Presentation className="w-5 h-5 text-violet-700 mb-3" />
@@ -366,8 +366,8 @@ function MainApp() {
         
       </main>
 
-      <footer className="bg-white border-t border-slate-200 py-5 px-6">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+      <footer className="bg-white border-t border-slate-200 py-5 px-4 sm:px-6">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 text-center sm:text-left">
           <span>
             © 2026 {appSettings.appName} · Platform Pelatihan Interaktif & Gamifikasi Pendidikan
           </span>

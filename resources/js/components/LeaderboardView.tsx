@@ -43,7 +43,7 @@ export function LeaderboardView({
   return (
     <div
       ref={containerRef}
-      className={`bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 ${
+      className={`bg-white border border-slate-200 rounded-2xl p-4 sm:p-8 ${
         isFullscreen ? 'overflow-y-auto h-screen rounded-none' : ''
       }`}
     >
@@ -59,7 +59,7 @@ export function LeaderboardView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
             {(
               [
                 { label: 'Top 3', val: 3 },
@@ -163,7 +163,7 @@ export function LeaderboardView({
 
           {/* Full Table */}
           <div className="overflow-x-auto border border-slate-200 rounded-xl">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full min-w-[560px] text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
                   <th className="py-3 px-4 w-16">Peringkat</th>

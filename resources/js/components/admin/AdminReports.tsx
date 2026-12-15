@@ -51,9 +51,9 @@ export function AdminReports({ event, participants, leaderboard }: AdminReportsP
   return (
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold text-slate-900">Laporan & Hasil Kegiatan</h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm text-slate-600 mt-1 break-words">
             Rekapitulasi nilai kuis, bonus kecepatan, coding game, dan peringkat akhir untuk{' '}
             <span className="font-semibold text-slate-900">{event.title}</span>.
           </p>
@@ -110,7 +110,7 @@ export function AdminReports({ event, participants, leaderboard }: AdminReportsP
 
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
+          <table className="w-full min-w-[720px] text-left border-collapse text-sm">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
                 <th className="py-3 px-4">Peringkat</th>

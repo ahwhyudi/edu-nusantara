@@ -207,9 +207,9 @@ export function AdminParticipants({
   return (
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold text-slate-900">Database Peserta</h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm text-slate-600 mt-1 break-words">
             Kegiatan: <span className="font-semibold text-slate-900">{event.title}</span> ·{' '}
             <span className="tabular-nums">{participants.length} peserta</span>
           </p>
@@ -263,7 +263,7 @@ export function AdminParticipants({
       {showAdd && (
         <form
           onSubmit={handleSaveManual}
-          className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4"
+          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4"
         >
           <h2 className="text-base font-bold text-slate-900">
             {editing ? 'Edit Data Peserta' : 'Tambah Peserta Manual'}
@@ -359,7 +359,7 @@ export function AdminParticipants({
               </div>
             )}
           </div>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowAdd(false)}
@@ -379,9 +379,9 @@ export function AdminParticipants({
       )}
 
       {/* Search & Filter */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 mb-4">
-          <div className="relative flex-1">
+          <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="search"
@@ -402,7 +402,7 @@ export function AdminParticipants({
               setGroupFilter(e.target.value);
               setPage(1);
             }}
-            className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+            className="w-full sm:w-auto px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
           >
             <option value="all">Semua Kelompok</option>
             {groups.map((g) => (
@@ -420,7 +420,7 @@ export function AdminParticipants({
           </div>
         ) : (
           <div className="overflow-x-auto border border-slate-200 rounded-xl">
-            <table className="w-full text-left border-collapse text-sm">
+            <table className="w-full min-w-[680px] text-left border-collapse text-sm">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
                   <th className="py-2.5 px-4">ID</th>
@@ -479,7 +479,7 @@ export function AdminParticipants({
         )}
 
         {totalPages > 1 && (
-          <div className="flex items-center justify-between mt-4 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center justify-between gap-2 mt-4 text-xs text-slate-600">
             <span>
               Halaman {page} dari {totalPages} ({filtered.length} peserta)
             </span>

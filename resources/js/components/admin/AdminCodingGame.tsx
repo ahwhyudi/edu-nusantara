@@ -93,7 +93,7 @@ export function AdminCodingGame({
 
       <form
         onSubmit={handleSave}
-        className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5"
+        className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-5"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -144,11 +144,11 @@ export function AdminCodingGame({
                     onChange={() => toggleLevel(lvl.id)}
                     className="mt-1 rounded border-slate-300 text-violet-700"
                   />
-                  <div>
-                    <div className="text-sm font-bold text-slate-900">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-900 break-words">
                       Level {lvl.number}: {lvl.title}
                     </div>
-                    <div className="text-xs text-slate-500 mt-0.5">{lvl.subtitle}</div>
+                    <div className="text-xs text-slate-500 mt-0.5 break-words">{lvl.subtitle}</div>
                   </div>
                 </label>
               );

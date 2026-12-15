@@ -250,7 +250,9 @@ export function AdminPresentations({
   };
 
   const handleUploadSlideImage = async (file: File) => {
-    if (!file.type.startsWith('image/')) {
+    const isImageFile =
+      file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name);
+    if (!isImageFile) {
       notifyWarning('Format Gambar Tidak Didukung', 'Pilih file gambar berformat PNG, JPG, WebP, atau SVG.');
       return;
     }
@@ -472,8 +474,8 @@ export function AdminPresentations({
 
       {/* Pustaka File Materi Unggahan (PPTX / PDF) */}
       {viewMode === 'editor' && decks.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900">
               Pustaka File Materi Tersimpan ({decks.length})
             </h2>
@@ -566,18 +568,18 @@ export function AdminPresentations({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Panel: Pengelolaan Materi & Urutan Slide */}
-          <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-4 space-y-4">
+          <div className="lg:col-span-4 min-w-0 bg-white border border-slate-200 rounded-2xl p-4 space-y-4">
             {/* Quick Add Slide with Template Selector */}
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
               <label htmlFor="new-slide-tpl" className="block text-[11px] font-semibold text-slate-600">
                 Tambah Slide Baru dari Template
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <select
                   id="new-slide-tpl"
                   value={newSlideTemplate}
                   onChange={(e) => setNewSlideTemplate(e.target.value as SlideTemplate)}
-                  className="flex-1 px-2.5 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                  className="flex-1 min-w-0 px-2.5 py-2 rounded-lg border border-slate-300 text-xs bg-white"
                 >
                   {TEMPLATES.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -588,7 +590,7 @@ export function AdminPresentations({
                 <button
                   type="button"
                   onClick={handleNewSlide}
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800 whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800 whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Tambah
@@ -661,11 +663,11 @@ export function AdminPresentations({
                           : 'border-slate-200 bg-white'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-2.5">
+                      <div className="space-y-2">
                         <button
                           type="button"
                           onClick={() => setSelectedSlideId(s.id)}
-                          className="text-left flex-1 min-w-0 flex items-start gap-2.5"
+                          className="text-left w-full min-w-0 flex items-start gap-2.5"
                         >
                           {thumbSrc && (
                             <div className="w-16 h-10 rounded-md overflow-hidden border border-slate-200 bg-white shrink-0 mt-0.5">
@@ -700,13 +702,13 @@ export function AdminPresentations({
                           </div>
                         </button>
 
-                        <div className="flex items-center gap-0.5 shrink-0">
+                        <div className="flex items-center justify-end gap-1 pt-1.5 border-t border-slate-100">
                           <button
                             type="button"
                             disabled={globalIdx === 0}
                             onClick={() => reorderSlideNormalized(slides, s.id, 'up')}
                             aria-label={`Naikkan urutan slide ${s.title}`}
-                            className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30"
+                            className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30"
                           >
                             <ArrowUp className="w-3.5 h-3.5" />
                           </button>
@@ -715,7 +717,7 @@ export function AdminPresentations({
                             disabled={globalIdx === slides.length - 1}
                             onClick={() => reorderSlideNormalized(slides, s.id, 'down')}
                             aria-label={`Turunkan urutan slide ${s.title}`}
-                            className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30"
+                            className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30"
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
                           </button>
@@ -723,7 +725,7 @@ export function AdminPresentations({
                             type="button"
                             onClick={() => handleDuplicate(s)}
                             aria-label={`Duplikasi slide ${s.title}`}
-                            className="p-1 text-slate-400 hover:text-blue-600"
+                            className="p-1.5 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50"
                           >
                             <Copy className="w-3.5 h-3.5" />
                           </button>
@@ -732,7 +734,7 @@ export function AdminPresentations({
                               type="button"
                               onClick={() => void handleDeleteSlide(s)}
                               aria-label={`Hapus slide ${s.title}`}
-                              className="p-1 text-slate-400 hover:text-rose-600"
+                              className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -747,12 +749,12 @@ export function AdminPresentations({
           </div>
 
           {/* Right Panel: Editor Konten Slide & Live Preview */}
-          <div className="lg:col-span-8 space-y-6">
+          <div className="lg:col-span-8 min-w-0 space-y-6">
             {selectedSlide && (
               <>
                 <form
                   onSubmit={handleSave}
-                  className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4"
+                  className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <h2 className="text-base font-bold text-slate-900">
@@ -913,21 +915,21 @@ export function AdminPresentations({
                       <label htmlFor="sld-img" className="block text-xs font-semibold text-slate-700 mb-1">
                         Gambar Slide (URL atau Unggah ke Storage)
                       </label>
-                      <div className="flex gap-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           id="sld-img"
                           type="text"
                           value={imageUrl}
                           onChange={(e) => setImageUrl(e.target.value)}
                           placeholder="/images/... atau https://..."
-                          className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                          className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-sm"
                         />
-                        <label className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0">
+                        <label className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0">
                           <Upload className="w-3.5 h-3.5" />
                           {uploadingImage ? 'Unggah...' : 'Unggah'}
                           <input
                             type="file"
-                            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                            accept=".png,.jpg,.jpeg,.webp,.gif,.svg,image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
                             disabled={uploadingImage}
                             onChange={(e) => {
                               const f = e.target.files?.[0];

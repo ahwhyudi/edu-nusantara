@@ -55,6 +55,7 @@ const DEFAULT_THEME_COLORS: Record<string, string> = {
 
 export function escapeXml(value: string): string {
   return value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -297,14 +298,15 @@ function wrapLines(text: string, maxCharsPerLine: number): string[] {
   return result;
 }
 
-function guessImageMime(fileName: string): string {
+function guessImageMime(fileName: string): string | null {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   if (lower.endsWith('.webp')) return 'image/webp';
   if (lower.endsWith('.gif')) return 'image/gif';
   if (lower.endsWith('.svg')) return 'image/svg+xml';
-  return 'image/png';
+  if (lower.endsWith('.bmp')) return 'image/bmp';
+  return null;
 }
 
 function isHexDark(hex: string): boolean {
@@ -464,6 +466,7 @@ export async function parsePptxToSvgSlides(buffer: Buffer | Uint8Array): Promise
         const mediaFile = zip.file(mediaPath);
         if (!mediaFile) continue;
         const mime = guessImageMime(mediaPath);
+        if (!mime) continue;
         const base64 = await mediaFile.async('base64');
         svgNodes.push(
           `<image x="${box.x.toFixed(1)}" y="${box.y.toFixed(1)}" width="${box.w.toFixed(1)}" height="${box.h.toFixed(1)}" preserveAspectRatio="xMidYMid meet" href="data:${mime};base64,${base64}" />`

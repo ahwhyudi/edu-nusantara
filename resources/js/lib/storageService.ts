@@ -1,5 +1,11 @@
 import type { AudioSlot } from '../shared/types';
-import { apiFetch, getCsrfToken, refreshSessionCsrf } from './firebase';
+import {
+  apiFetch,
+  clearAdminSessionState,
+  getAdminSessionToken,
+  getCsrfToken,
+  refreshSessionCsrf,
+} from './firebase';
 import { setBackgroundPollingPaused } from './firestoreService';
 import { StorageUploadError } from '../shared/storageError';
 
@@ -33,13 +39,24 @@ class RetryableUploadError extends Error {
   }
 }
 
+interface ChunkUploadMeta {
+  uploadId: string;
+  chunkIndex: number;
+  totalChunks: number;
+}
+
+const SINGLE_UPLOAD_MAX_BYTES = 600 * 1024;
+const DEFAULT_CHUNK_BYTES = 512 * 1024;
+
 function sendUploadXhr(
-  file: File,
+  file: Blob,
+  fileName: string,
   storagePath: string,
   csrfToken: string,
   onProgress?: (percent: number) => void,
-  options?: StorageUploadOptions
-): Promise<{ downloadUrl: string; storagePath: string }> {
+  options?: StorageUploadOptions,
+  chunkMeta?: ChunkUploadMeta
+): Promise<{ partial?: boolean; downloadUrl?: string; storagePath?: string }> {
   return new Promise((resolve, reject) => {
     if (options?.signal?.aborted) {
       reject(new StorageUploadError('canceled', 'Unggahan dibatalkan oleh pengguna.', false));
@@ -47,17 +64,26 @@ function sendUploadXhr(
     }
 
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', file, fileName);
     formData.append('path', storagePath);
+    if (chunkMeta) {
+      formData.append('uploadId', chunkMeta.uploadId);
+      formData.append('chunkIndex', String(chunkMeta.chunkIndex));
+      formData.append('totalChunks', String(chunkMeta.totalChunks));
+    }
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/app-api/storage/upload', true);
     xhr.withCredentials = true;
-    xhr.timeout = options?.timeoutMs ?? 60_000;
+    xhr.timeout = options?.timeoutMs ?? 120_000;
     xhr.setRequestHeader('Accept', 'application/json');
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
     if (csrfToken) {
       xhr.setRequestHeader('X-CSRF-TOKEN', csrfToken);
+    }
+    const sessionToken = getAdminSessionToken();
+    if (sessionToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${sessionToken}`);
     }
 
     let settled = false;
@@ -115,10 +141,13 @@ function sendUploadXhr(
       }
 
       if (xhr.status === 401 || xhr.status === 403 || (looksLikeHtml && xhr.responseURL.includes('/login'))) {
+        if (xhr.status === 401) {
+          clearAdminSessionState();
+        }
         reject(
           new StorageUploadError(
             'unauthenticated',
-            'Sesi admin berakhir atau akses ditolak. Silakan muat ulang halaman lalu login kembali.',
+            'Sesi admin berakhir atau akses ditolak. Silakan login kembali lalu ulangi unggahan.',
             false
           )
         );
@@ -126,13 +155,7 @@ function sendUploadXhr(
       }
 
       if (xhr.status === 413) {
-        reject(
-          new StorageUploadError(
-            'unknown',
-            'Berkas ditolak server karena melebihi batas ukuran unggah (HTTP 413). Pastikan batas client_max_body_size Nginx dan upload_max_filesize PHP mencukupi.',
-            true
-          )
-        );
+        reject(new RetryableUploadError('Ukuran berkas melebihi batas sekali kirim server.', 413, 'server'));
         return;
       }
 
@@ -148,7 +171,16 @@ function sendUploadXhr(
           return;
         }
         try {
-          const data = JSON.parse(rawText) as { downloadUrl?: string; storagePath?: string };
+          const data = JSON.parse(rawText) as {
+            partial?: boolean;
+            downloadUrl?: string;
+            storagePath?: string;
+          };
+          if (chunkMeta && chunkMeta.chunkIndex < chunkMeta.totalChunks - 1 && data?.partial) {
+            onProgress?.(100);
+            resolve({ partial: true });
+            return;
+          }
           if (!data?.downloadUrl) {
             reject(
               new StorageUploadError(
@@ -244,6 +276,124 @@ function sendUploadXhr(
   });
 }
 
+async function sendSingleChunkWithRetry(
+  chunkBlob: Blob,
+  fileName: string,
+  storagePath: string,
+  onProgress?: (percent: number) => void,
+  options?: StorageUploadOptions,
+  chunkMeta?: ChunkUploadMeta
+): Promise<{ partial?: boolean; downloadUrl?: string; storagePath?: string }> {
+  const maxAttempts = 3;
+  let csrf = getCsrfToken();
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await sendUploadXhr(
+        chunkBlob,
+        fileName,
+        storagePath,
+        csrf,
+        onProgress,
+        options,
+        chunkMeta
+      );
+    } catch (err) {
+      if (err instanceof StorageUploadError) {
+        throw err;
+      }
+      if (err instanceof RetryableUploadError && err.status === 413) {
+        throw err;
+      }
+      if (err instanceof RetryableUploadError && attempt < maxAttempts) {
+        if (err.reason === 'csrf' || attempt === 1) {
+          csrf = await refreshSessionCsrf();
+        }
+        await new Promise<void>((resolve, reject) => {
+          const delayId = window.setTimeout(() => {
+            options?.signal?.removeEventListener('abort', onAbort);
+            resolve();
+          }, 350 * attempt);
+          const onAbort = () => {
+            window.clearTimeout(delayId);
+            reject(new StorageUploadError('canceled', 'Unggahan dibatalkan oleh pengguna.', false));
+          };
+          if (options?.signal) {
+            if (options.signal.aborted) {
+              onAbort();
+            } else {
+              options.signal.addEventListener('abort', onAbort, { once: true });
+            }
+          }
+        });
+        continue;
+      }
+      if (err instanceof RetryableUploadError) {
+        throw new StorageUploadError(
+          err.reason === 'timeout' ? 'timeout' : 'cors_or_network',
+          err.message,
+          true
+        );
+      }
+      throw err;
+    }
+  }
+
+  throw new StorageUploadError('unknown', 'Gagal mengunggah berkas ke penyimpanan server.', true);
+}
+
+async function uploadInChunks(
+  memoryFile: File,
+  storagePath: string,
+  chunkSize: number,
+  onProgress?: (percent: number) => void,
+  options?: StorageUploadOptions
+): Promise<{ downloadUrl: string; storagePath: string }> {
+  const totalChunks = Math.max(1, Math.ceil(memoryFile.size / chunkSize));
+  const uploadId = `up_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+
+  for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+    if (options?.signal?.aborted) {
+      throw new StorageUploadError('canceled', 'Unggahan dibatalkan oleh pengguna.', false);
+    }
+    const start = chunkIndex * chunkSize;
+    const end = Math.min(memoryFile.size, start + chunkSize);
+    const slice = memoryFile.slice(start, end, 'application/octet-stream');
+
+    const res = await sendSingleChunkWithRetry(
+      slice,
+      `${memoryFile.name}.part${chunkIndex}`,
+      storagePath,
+      (chunkPct) => {
+        const overall = Math.min(
+          99,
+          Math.max(1, Math.round(((chunkIndex + chunkPct / 100) / totalChunks) * 100))
+        );
+        onProgress?.(overall);
+      },
+      options,
+      { uploadId, chunkIndex, totalChunks }
+    );
+
+    if (chunkIndex === totalChunks - 1) {
+      if (!res.downloadUrl) {
+        throw new StorageUploadError(
+          'unknown',
+          'Server tidak mengembalikan URL berkas setelah penggabungan potongan unggahan.',
+          true
+        );
+      }
+      onProgress?.(100);
+      return {
+        downloadUrl: res.downloadUrl,
+        storagePath: res.storagePath || storagePath,
+      };
+    }
+  }
+
+  throw new StorageUploadError('unknown', 'Gagal menyelesaikan unggahan bertahap.', true);
+}
+
 export async function uploadBlobToStorage(
   blob: Blob,
   storagePath: string,
@@ -281,51 +431,37 @@ export async function uploadBlobToStorage(
 
   setBackgroundPollingPaused(true);
   try {
-    const maxAttempts = 3;
-    let csrf = getCsrfToken();
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        return await sendUploadXhr(memoryFile, storagePath, csrf, onProgress, options);
-      } catch (err) {
-        if (err instanceof StorageUploadError) {
-          throw err;
-        }
-        if (err instanceof RetryableUploadError && attempt < maxAttempts) {
-          if (err.reason === 'csrf' || attempt === 1) {
-            csrf = await refreshSessionCsrf();
-          }
-          await new Promise<void>((resolve, reject) => {
-            const delayId = window.setTimeout(() => {
-              options?.signal?.removeEventListener('abort', onAbort);
-              resolve();
-            }, 350 * attempt);
-            const onAbort = () => {
-              window.clearTimeout(delayId);
-              reject(new StorageUploadError('canceled', 'Unggahan dibatalkan oleh pengguna.', false));
-            };
-            if (options?.signal) {
-              if (options.signal.aborted) {
-                onAbort();
-              } else {
-                options.signal.addEventListener('abort', onAbort, { once: true });
-              }
-            }
-          });
-          continue;
-        }
-        if (err instanceof RetryableUploadError) {
-          throw new StorageUploadError(
-            err.reason === 'timeout' ? 'timeout' : 'cors_or_network',
-            err.message,
-            true
-          );
-        }
-        throw err;
-      }
+    if (memoryFile.size > SINGLE_UPLOAD_MAX_BYTES) {
+      return await uploadInChunks(memoryFile, storagePath, DEFAULT_CHUNK_BYTES, onProgress, options);
     }
 
-    throw new StorageUploadError('unknown', 'Gagal mengunggah berkas ke penyimpanan server.', true);
+    try {
+      const res = await sendSingleChunkWithRetry(
+        memoryFile,
+        fileName,
+        storagePath,
+        onProgress,
+        options
+      );
+      if (res.downloadUrl) {
+        return {
+          downloadUrl: res.downloadUrl,
+          storagePath: res.storagePath || storagePath,
+        };
+      }
+      throw new StorageUploadError('unknown', 'Respons unggahan server tidak valid.', true);
+    } catch (err) {
+      if (err instanceof RetryableUploadError && err.status === 413) {
+        return await uploadInChunks(
+          memoryFile,
+          storagePath,
+          256 * 1024,
+          onProgress,
+          options
+        );
+      }
+      throw err;
+    }
   } finally {
     setBackgroundPollingPaused(false);
   }
@@ -370,11 +506,16 @@ export async function uploadRenderedSlideAssets(
   options?: StorageUploadOptions
 ): Promise<{ imageUrl: string; thumbnailUrl: string }> {
   const padPage = String(pageNumber).padStart(3, '0');
+  const slideIsJpeg = slideImageBlob.type === 'image/jpeg';
+  const slideIsWebp = slideImageBlob.type === 'image/webp';
+  const slideExt = slideIsJpeg ? 'jpg' : slideIsWebp ? 'webp' : 'png';
+  const slideMime = slideIsJpeg ? 'image/jpeg' : slideIsWebp ? 'image/webp' : 'image/png';
+
   // Upload sequentially to avoid concurrent PHP-FPM session lock contention
   const fullRes = await uploadBlobToStorage(
     slideImageBlob,
-    `presentations/${eventId}/${deckId}/slides/slide_${padPage}.png`,
-    'image/png',
+    `presentations/${eventId}/${deckId}/slides/slide_${padPage}.${slideExt}`,
+    slideMime,
     undefined,
     options
   );

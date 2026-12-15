@@ -10,7 +10,6 @@ use App\Models\GameResult;
 use App\Models\LeaderboardEntry;
 use App\Models\LiveSession;
 use App\Models\Participant;
-use App\Models\ParticipantQuizAttempt;
 use App\Models\ParticipantSession;
 use App\Models\PresentationDeck;
 use App\Models\PresentationSlide;
@@ -123,9 +122,6 @@ class AppApiController extends Controller
             'quizState' => $ls->quiz_state ?? 'idle',
             'quizStartedAtMs' => $ls->quiz_started_at_ms ? (int) $ls->quiz_started_at_ms : null,
             'quizChallengeToken' => $ls->quiz_challenge_token,
-            'quizSimultaneous' => $ls->quiz_simultaneous !== null ? (bool) $ls->quiz_simultaneous : true,
-            'quizDurationMode' => $ls->quiz_duration_mode ?: 'per_question',
-            'quizSessionDurationSeconds' => (int) ($ls->quiz_session_duration_seconds ?: 300),
             'activeGameLevelId' => $ls->active_game_level_id ?: 'level-1',
             'gameState' => $ls->game_state ?? 'open',
             'leaderboardVisible' => (bool) $ls->leaderboard_visible,
@@ -199,25 +195,7 @@ class AppApiController extends Controller
             'title' => $q->title,
             'description' => $q->description ?? '',
             'speedFormula' => $q->speed_formula ?? 'linear',
-            'durationMode' => $q->duration_mode ?: 'per_question',
-            'sessionDurationSeconds' => (int) ($q->session_duration_seconds ?: 300),
             'createdAt' => $q->created_at?->toISOString(),
-        ];
-    }
-
-    private function serializeAttempt(ParticipantQuizAttempt $attempt): array
-    {
-        $qStarts = [];
-        foreach (($attempt->question_started_at_ms ?? []) as $qId => $ms) {
-            $qStarts[(string) $qId] = (int) $ms;
-        }
-
-        return [
-            'eventId' => (string) $attempt->event_id,
-            'quizId' => (string) $attempt->quiz_id,
-            'participantId' => (string) $attempt->participant_id,
-            'startedAtMs' => (int) $attempt->started_at_ms,
-            'questionStartedAtMs' => $qStarts,
         ];
     }
 
@@ -240,9 +218,9 @@ class AppApiController extends Controller
         ];
     }
 
-    private function serializeQuizAnswer(QuizAnswer $qa, ?QuizQuestion $q = null): array
+    private function serializeQuizAnswer(QuizAnswer $qa): array
     {
-        $payload = [
+        return [
             'id' => (string) $qa->id,
             'eventId' => (string) $qa->event_id,
             'quizId' => (string) $qa->quiz_id,
@@ -258,13 +236,6 @@ class AppApiController extends Controller
             'verificationSig' => $qa->verification_sig,
             'submittedAt' => $qa->submitted_at?->toISOString(),
         ];
-
-        if ($q) {
-            $payload['correctAnswer'] = (string) ($q->correct_answer ?? '');
-            $payload['explanation'] = (string) ($q->explanation ?? '');
-        }
-
-        return $payload;
     }
 
     private function serializeGameConfig(CodingGameConfig $cfg): array
@@ -610,9 +581,7 @@ class AppApiController extends Controller
         $liveSession = LiveSession::firstOrCreate(['event_id' => $event->id]);
         $slides = PresentationSlide::where('event_id', $event->id)->orderBy('order_index')->get();
         $participants = Participant::where('event_id', $event->id)->orderBy('full_name')->get();
-        $quizzes = Quiz::where('event_id', $event->id)->orderByDesc('created_at')->get();
         $questions = QuizQuestion::where('event_id', $event->id)->orderBy('order_index')->get();
-        $questionsById = $questions->keyBy('id');
         $gameConfig = CodingGameConfig::firstOrCreate(
             ['event_id' => $event->id],
             [
@@ -637,104 +606,20 @@ class AppApiController extends Controller
             ? QuizAnswer::where('event_id', $event->id)->where('participant_id', $participantId)->get()
             : collect();
 
-        $activeQuizId = $liveSession->active_quiz_id ?: $quizzes->first()?->id;
-        $challengeToken = (string) ($liveSession->quiz_challenge_token ?? '');
-        $myQuizAttempt = ($participantId && $activeQuizId)
-            ? ParticipantQuizAttempt::where('event_id', $event->id)
-                ->where('quiz_id', $activeQuizId)
-                ->where('participant_id', $participantId)
-                ->where('challenge_token', $challengeToken)
-                ->first()
-            : null;
-
         return response()->json([
             'serverNowMs' => (int) round(microtime(true) * 1000),
             'event' => $this->serializeEvent($event),
             'session' => $this->serializeLiveSession($liveSession),
             'slides' => $slides->map(fn ($s) => $this->serializeSlide($s))->values(),
             'participants' => $participants->map(fn ($p) => $this->serializeParticipant($p))->values(),
-            'quizzes' => $quizzes->map(fn ($q) => $this->serializeQuiz($q))->values(),
             'questions' => $questions->map(fn ($qq) => $this->serializeQuestion($qq))->values(),
             'gameConfig' => $this->serializeGameConfig($gameConfig),
             'leaderboard' => $leaderboard->map(fn ($lb) => $this->serializeLeaderboard($lb))->values(),
             'dialogs' => $dialogs->map(fn ($d) => $this->serializeDialog($d))->values(),
             'audioAssets' => $audioAssets->map(fn ($a) => $this->serializeAudio($a))->values(),
             'myGameResults' => $myGameResults->map(fn ($gr) => $this->serializeGameResult($gr))->values(),
-            'myQuizAnswers' => $myQuizAnswers->map(fn ($qa) => $this->serializeQuizAnswer($qa, $questionsById->get($qa->question_id)))->values(),
-            'myQuizAttempt' => $myQuizAttempt ? $this->serializeAttempt($myQuizAttempt) : null,
+            'myQuizAnswers' => $myQuizAnswers->map(fn ($qa) => $this->serializeQuizAnswer($qa))->values(),
         ]);
-    }
-
-    public function startQuizAttempt(Request $request): JsonResponse
-    {
-        $data = $request->validate([
-            'eventId' => ['required'],
-            'participantId' => ['required'],
-            'quizId' => ['nullable'],
-            'questionId' => ['nullable'],
-        ]);
-
-        $event = TrainingEvent::findOrFail((int) $data['eventId']);
-        $participant = Participant::where('event_id', $event->id)->findOrFail((int) $data['participantId']);
-
-        return DB::transaction(function () use ($event, $participant, $data) {
-            $liveSession = LiveSession::where('event_id', $event->id)->lockForUpdate()->first();
-            if (! $liveSession || $liveSession->quiz_state !== 'open') {
-                return response()->json(['message' => 'Kuis sedang tidak dibuka oleh pemateri.'], 409);
-            }
-
-            $quizId = (int) ($data['quizId'] ?? $liveSession->active_quiz_id ?: 0);
-            if ($quizId <= 0) {
-                $quizId = (int) Quiz::where('event_id', $event->id)->orderByDesc('created_at')->value('id');
-            }
-            if ($quizId <= 0) {
-                return response()->json(['message' => 'Paket kuis tidak ditemukan.'], 404);
-            }
-
-            $quiz = Quiz::where('event_id', $event->id)->findOrFail($quizId);
-            $challengeToken = (string) ($liveSession->quiz_challenge_token ?? '');
-            $simultaneous = $liveSession->quiz_simultaneous !== false;
-            $nowMs = (int) round(microtime(true) * 1000);
-            $globalStartMs = (int) ($liveSession->quiz_started_at_ms ?: $nowMs);
-
-            $attempt = ParticipantQuizAttempt::where('event_id', $event->id)
-                ->where('quiz_id', $quiz->id)
-                ->where('participant_id', $participant->id)
-                ->where('challenge_token', $challengeToken)
-                ->lockForUpdate()
-                ->first();
-
-            if (! $attempt) {
-                $attempt = ParticipantQuizAttempt::create([
-                    'event_id' => $event->id,
-                    'quiz_id' => $quiz->id,
-                    'participant_id' => $participant->id,
-                    'challenge_token' => $challengeToken,
-                    'started_at_ms' => $simultaneous ? $globalStartMs : $nowMs,
-                    'question_started_at_ms' => [],
-                ]);
-            }
-
-            $questionId = ! empty($data['questionId']) ? (int) $data['questionId'] : 0;
-            if ($questionId > 0) {
-                $qStarts = $attempt->question_started_at_ms ?? [];
-                $qKey = (string) $questionId;
-                if (! isset($qStarts[$qKey])) {
-                    $firstQuestionId = (int) QuizQuestion::where('quiz_id', $quiz->id)
-                        ->orderBy('order_index')
-                        ->value('id');
-                    $isFirstQuestion = $firstQuestionId === $questionId;
-                    $qStarts[$qKey] = ($simultaneous && $isFirstQuestion) ? $globalStartMs : $nowMs;
-                    $attempt->question_started_at_ms = $qStarts;
-                    $attempt->save();
-                }
-            }
-
-            return response()->json([
-                'attempt' => $this->serializeAttempt($attempt),
-                'serverNowMs' => $nowMs,
-            ]);
-        });
     }
 
     public function submitQuizAnswer(Request $request, QuizScoringService $scoring): JsonResponse
@@ -772,53 +657,13 @@ class AppApiController extends Controller
                 ]);
             }
 
-            if (
-                $liveSession->quiz_state !== 'open' ||
-                ($liveSession->active_quiz_id && (int) $liveSession->active_quiz_id !== (int) $question->quiz_id)
-            ) {
-                return response()->json(['message' => 'Kuis sedang dihentikan atau ditutup oleh pemateri.'], 409);
+            if ($liveSession->quiz_state !== 'open' || (int) $liveSession->active_question_id !== (int) $question->id) {
+                return response()->json(['message' => 'Waktu kuis untuk soal ini sedang tidak dibuka.'], 409);
             }
 
             $nowMs = (int) round(microtime(true) * 1000);
-            $quiz = Quiz::find($question->quiz_id);
-            $durationMode = $liveSession->quiz_duration_mode ?: ($quiz?->duration_mode ?: 'per_question');
-            $sessionDurationSeconds = (int) ($liveSession->quiz_session_duration_seconds ?: ($quiz?->session_duration_seconds ?: 300));
-            $simultaneous = $liveSession->quiz_simultaneous !== false;
-            $challengeToken = (string) ($liveSession->quiz_challenge_token ?? '');
-            $globalStartMs = (int) ($liveSession->quiz_started_at_ms ?: $nowMs);
-            $qKey = (string) $question->id;
-
-            $attempt = ParticipantQuizAttempt::where('event_id', $event->id)
-                ->where('quiz_id', $question->quiz_id)
-                ->where('participant_id', $participant->id)
-                ->where('challenge_token', $challengeToken)
-                ->lockForUpdate()
-                ->first();
-
-            if (! $attempt) {
-                $attempt = ParticipantQuizAttempt::create([
-                    'event_id' => $event->id,
-                    'quiz_id' => $question->quiz_id,
-                    'participant_id' => $participant->id,
-                    'challenge_token' => $challengeToken,
-                    'started_at_ms' => $simultaneous ? $globalStartMs : $nowMs,
-                    'question_started_at_ms' => [$qKey => $nowMs],
-                ]);
-            }
-
-            $firstQuestionId = (int) QuizQuestion::where('quiz_id', $question->quiz_id)
-                ->orderBy('order_index')
-                ->value('id');
-            $isFirstQuestion = $firstQuestionId === (int) $question->id;
-
-            $sessionAnchorMs = $simultaneous
-                ? ($liveSession->quiz_started_at_ms ?: ($attempt->started_at_ms ?: $nowMs))
-                : ($attempt->started_at_ms ?: $nowMs);
-
-            $qStarts = $attempt->question_started_at_ms ?? [];
-            $questionStartMs = (int) ($qStarts[$qKey] ?? ($simultaneous && $isFirstQuestion ? $globalStartMs : $sessionAnchorMs));
-            $responseMs = max(250, min(3600000, $nowMs - $questionStartMs));
-            $sessionElapsedMs = max(0, $nowMs - $sessionAnchorMs);
+            $startedAtMs = (int) ($liveSession->quiz_started_at_ms ?: $nowMs);
+            $responseMs = max(250, min(600000, $nowMs - $startedAtMs));
 
             $grade = $scoring->gradeSubmission(
                 $question->type,
@@ -828,9 +673,7 @@ class AppApiController extends Controller
                 $question->max_speed_bonus,
                 $question->speed_formula,
                 $question->duration_seconds,
-                $responseMs,
-                $durationMode === 'per_session' ? $sessionDurationSeconds : null,
-                $durationMode === 'per_session' ? $sessionElapsedMs : null
+                $responseMs
             );
 
             $sig = $scoring->signResult([
@@ -1019,21 +862,94 @@ class AppApiController extends Controller
     // -------------------------------------------------------------------------
     public function uploadStorage(Request $request): JsonResponse
     {
+        $uploadedFile = $request->file('file');
+        if (! $uploadedFile) {
+            return response()->json([
+                'message' => 'Berkas tidak diterima server (kemungkinan melebihi batas upload_max_filesize / post_max_size PHP).',
+            ], 422);
+        }
+        if (! $uploadedFile->isValid()) {
+            $errCode = $uploadedFile->getError();
+            if ($errCode === UPLOAD_ERR_INI_SIZE || $errCode === UPLOAD_ERR_FORM_SIZE) {
+                return response()->json([
+                    'message' => 'Ukuran potongan/berkas melebihi batas PHP server (upload_max_filesize).',
+                ], 413);
+            }
+            return response()->json([
+                'message' => 'Berkas unggahan gagal diproses oleh server: '.$uploadedFile->getErrorMessage(),
+            ], 422);
+        }
+
         $request->validate([
             'file' => ['required', 'file', 'max:51200'],
             'path' => ['required', 'string', 'max:380'],
+            'uploadId' => ['nullable', 'string', 'max:80'],
+            'chunkIndex' => ['nullable', 'integer', 'min:0', 'max:500'],
+            'totalChunks' => ['nullable', 'integer', 'min:1', 'max:500'],
         ]);
 
         $rawPath = ltrim(str_replace('\\', '/', (string) $request->input('path')), '/');
-        if ($rawPath === '' || str_contains($rawPath, '..')) {
+        if ($rawPath === '' || str_contains($rawPath, '..') || str_starts_with($rawPath, '.chunks')) {
             return response()->json(['message' => 'Path penyimpanan tidak valid.'], 422);
         }
 
         $dir = dirname($rawPath);
         $name = basename($rawPath);
         $dir = ($dir === '.' || $dir === '') ? 'uploads' : $dir;
+        $targetRelative = $dir === '' ? $name : $dir.'/'.$name;
 
-        $storedPath = $request->file('file')->storeAs($dir, $name, 'public');
+        $uploadId = trim((string) $request->input('uploadId', ''));
+        if ($uploadId !== '') {
+            if (! preg_match('/^[a-zA-Z0-9_-]{8,80}$/', $uploadId)) {
+                return response()->json(['message' => 'ID sesi unggahan bertahap tidak valid.'], 422);
+            }
+            $chunkIndex = (int) $request->input('chunkIndex', -1);
+            $totalChunks = (int) $request->input('totalChunks', 0);
+            if ($totalChunks < 1 || $totalChunks > 500 || $chunkIndex < 0 || $chunkIndex >= $totalChunks) {
+                return response()->json(['message' => 'Metadata potongan unggahan tidak valid.'], 422);
+            }
+
+            $chunkDir = 'tmp_chunks/'.$uploadId;
+            $partName = sprintf('part_%05d.bin', $chunkIndex);
+            Storage::disk('local')->makeDirectory($chunkDir);
+            Storage::disk('local')->put($chunkDir.'/'.$partName, file_get_contents($uploadedFile->getRealPath()));
+
+            if ($chunkIndex < $totalChunks - 1) {
+                return response()->json([
+                    'partial' => true,
+                    'chunkIndex' => $chunkIndex,
+                    'totalChunks' => $totalChunks,
+                ]);
+            }
+
+            Storage::disk('public')->makeDirectory($dir);
+            $destAbsolute = Storage::disk('public')->path($targetRelative);
+            $outHandle = fopen($destAbsolute, 'wb');
+            if ($outHandle === false) {
+                return response()->json(['message' => 'Gagal menulis file hasil unggahan di penyimpanan server.'], 500);
+            }
+
+            try {
+                for ($i = 0; $i < $totalChunks; $i++) {
+                    $partPath = $chunkDir.'/'.sprintf('part_%05d.bin', $i);
+                    if (! Storage::disk('local')->exists($partPath)) {
+                        return response()->json(['message' => 'Potongan berkas ke-'.($i + 1).' tidak ditemukan di server.'], 422);
+                    }
+                    fwrite($outHandle, Storage::disk('local')->get($partPath));
+                }
+            } finally {
+                fclose($outHandle);
+                Storage::disk('local')->deleteDirectory($chunkDir);
+            }
+
+            return response()->json([
+                'downloadUrl' => PresentationProcessorService::publicStorageUrl($targetRelative),
+                'storagePath' => $targetRelative,
+            ]);
+        }
+
+        Storage::disk('public')->makeDirectory($dir);
+        $storedPath = $uploadedFile->storeAs($dir, $name, 'public');
 
         return response()->json([
             'downloadUrl' => PresentationProcessorService::publicStorageUrl($storedPath),
@@ -1056,6 +972,8 @@ class AppApiController extends Controller
         return response()->json([
             'libreofficeAvailable' => false,
             'phpZipAvailable' => class_exists(\ZipArchive::class),
+            'chunkedUpload' => true,
+            'recommendedChunkBytes' => 512 * 1024,
         ]);
     }
 
@@ -1122,35 +1040,19 @@ class AppApiController extends Controller
     {
         $data = $request->validate([
             'eventId' => ['required'],
-            'quizId' => ['nullable'],
-            'questionId' => ['nullable'],
+            'questionId' => ['required'],
             'countdownSeconds' => ['nullable', 'integer', 'min:0', 'max:15'],
         ]);
 
-        $eventId = (int) $data['eventId'];
-        $question = ! empty($data['questionId'])
-            ? QuizQuestion::where('event_id', $eventId)->find((int) $data['questionId'])
-            : null;
-
-        $quizId = ! empty($data['quizId'])
-            ? (int) $data['quizId']
-            : ($question?->quiz_id ?? 0);
-
-        $hasQuestions = QuizQuestion::where('event_id', $eventId)
-            ->when($quizId > 0, fn ($q) => $q->where('quiz_id', $quizId))
-            ->exists();
-
-        if (! $hasQuestions) {
-            return response()->json(['message' => 'Paket kuis atau soal tidak ditemukan.'], 404);
-        }
+        $question = QuizQuestion::where('event_id', (int) $data['eventId'])
+            ->findOrFail((int) $data['questionId']);
 
         $countdown = (int) ($data['countdownSeconds'] ?? 3);
 
         return response()->json([
             'challengeToken' => Str::random(24),
             'startedAtMs' => (int) round((microtime(true) + $countdown) * 1000),
-            'quizId' => $quizId > 0 ? (string) $quizId : null,
-            'questionId' => $question ? (string) $question->id : null,
+            'questionId' => (string) $question->id,
         ]);
     }
 
@@ -1382,8 +1284,6 @@ class AppApiController extends Controller
             'title' => 'Kuis Cepat Pedagogi & Komputasi',
             'description' => 'Evaluasi singkat pemahaman materi.',
             'speed_formula' => 'linear',
-            'duration_mode' => 'per_question',
-            'session_duration_seconds' => 300,
         ]);
 
         $q1 = QuizQuestion::create([
@@ -1582,9 +1482,6 @@ class AppApiController extends Controller
             'quizState' => 'quiz_state',
             'quizStartedAtMs' => 'quiz_started_at_ms',
             'quizChallengeToken' => 'quiz_challenge_token',
-            'quizSimultaneous' => 'quiz_simultaneous',
-            'quizDurationMode' => 'quiz_duration_mode',
-            'quizSessionDurationSeconds' => 'quiz_session_duration_seconds',
             'activeGameLevelId' => 'active_game_level_id',
             'gameState' => 'game_state',
             'leaderboardVisible' => 'leaderboard_visible',
@@ -1606,57 +1503,15 @@ class AppApiController extends Controller
                     $patch[$snake] = ($val === null || $val === '') ? null : (int) $val;
                 } elseif (in_array($snake, ['active_slide_index', 'quiz_started_at_ms'], true)) {
                     $patch[$snake] = $val === null ? null : (int) $val;
-                } elseif ($snake === 'quiz_simultaneous') {
-                    $patch[$snake] = (bool) $val;
-                } elseif ($snake === 'quiz_duration_mode') {
-                    $patch[$snake] = $val === 'per_session' ? 'per_session' : 'per_question';
-                } elseif ($snake === 'quiz_session_duration_seconds') {
-                    $patch[$snake] = max(30, min(7200, (int) $val));
                 } else {
                     $patch[$snake] = $val;
                 }
             }
         }
 
-        $nowMs = (int) round(microtime(true) * 1000);
-        if (($patch['quiz_state'] ?? null) === 'paused') {
-            $patch['quiz_paused_at_ms'] = $nowMs;
-        } elseif (($patch['quiz_state'] ?? null) === 'open') {
-            if ($session->quiz_state === 'paused' && empty($patch['quiz_challenge_token'])) {
-                $pausedAt = (int) ($session->quiz_paused_at_ms ?? 0);
-                $pausedDelta = $pausedAt > 0 ? max(0, $nowMs - $pausedAt) : 0;
-                $baseStart = (int) ($session->quiz_started_at_ms ?: $nowMs);
-                $patch['quiz_started_at_ms'] = $baseStart + $pausedDelta;
-                $patch['quiz_challenge_token'] = $session->quiz_challenge_token ?: Str::random(24);
-                $patch['quiz_paused_at_ms'] = null;
-
-                if ($pausedDelta > 0) {
-                    $token = (string) $patch['quiz_challenge_token'];
-                    $attempts = ParticipantQuizAttempt::where('event_id', $event->id)
-                        ->where('challenge_token', $token)
-                        ->get();
-                    foreach ($attempts as $att) {
-                        $shiftedQStarts = [];
-                        foreach (($att->question_started_at_ms ?? []) as $qId => $ts) {
-                            $shiftedQStarts[(string) $qId] = (int) $ts + $pausedDelta;
-                        }
-                        $att->update([
-                            'started_at_ms' => (int) $att->started_at_ms + $pausedDelta,
-                            'question_started_at_ms' => $shiftedQStarts,
-                        ]);
-                    }
-                }
-            } else {
-                $patch['quiz_paused_at_ms'] = null;
-                if (empty($patch['quiz_started_at_ms'])) {
-                    $patch['quiz_started_at_ms'] = $nowMs;
-                }
-                if (empty($patch['quiz_challenge_token'])) {
-                    $patch['quiz_challenge_token'] = Str::random(24);
-                }
-            }
-        } elseif (in_array($patch['quiz_state'] ?? null, ['idle', 'closed'], true)) {
-            $patch['quiz_paused_at_ms'] = null;
+        if (($patch['quiz_state'] ?? null) === 'open' && empty($patch['quiz_started_at_ms'])) {
+            $patch['quiz_started_at_ms'] = (int) round(microtime(true) * 1000);
+            $patch['quiz_challenge_token'] = $patch['quiz_challenge_token'] ?? Str::random(24);
         }
 
         $session->update($patch);
@@ -1887,46 +1742,16 @@ class AppApiController extends Controller
     public function createQuiz(Request $request, TrainingEvent $event): JsonResponse
     {
         $data = $request->validate([
-            'id' => ['nullable'],
-            'title' => ['required_without:id', 'string', 'max:160'],
+            'title' => ['required', 'string', 'max:160'],
             'description' => ['nullable', 'string', 'max:1000'],
-            'speedFormula' => ['required_without:id', 'in:linear,tiered,exponential'],
-            'durationMode' => ['nullable', 'in:per_question,per_session'],
-            'sessionDurationSeconds' => ['nullable', 'integer', 'min:30', 'max:7200'],
+            'speedFormula' => ['required', 'in:linear,tiered,exponential'],
         ]);
-
-        if (! empty($data['id'])) {
-            $existing = Quiz::where('event_id', $event->id)->findOrFail((int) $data['id']);
-            $patch = [];
-            if (array_key_exists('title', $data) && $data['title'] !== null) {
-                $patch['title'] = trim((string) $data['title']);
-            }
-            if (array_key_exists('description', $data)) {
-                $patch['description'] = trim((string) ($data['description'] ?? '')) ?: null;
-            }
-            if (! empty($data['speedFormula'])) {
-                $patch['speed_formula'] = $data['speedFormula'];
-            }
-            if (! empty($data['durationMode'])) {
-                $patch['duration_mode'] = $data['durationMode'];
-            }
-            if (array_key_exists('sessionDurationSeconds', $data) && $data['sessionDurationSeconds'] !== null) {
-                $patch['session_duration_seconds'] = max(30, min(7200, (int) $data['sessionDurationSeconds']));
-            }
-            if ($patch !== []) {
-                $existing->update($patch);
-            }
-
-            return response()->json(['id' => (string) $existing->id, 'quiz' => $this->serializeQuiz($existing->fresh())]);
-        }
 
         $quiz = Quiz::create([
             'event_id' => $event->id,
-            'title' => trim((string) $data['title']),
+            'title' => trim($data['title']),
             'description' => trim((string) ($data['description'] ?? '')) ?: null,
             'speed_formula' => $data['speedFormula'],
-            'duration_mode' => $data['durationMode'] ?? 'per_question',
-            'session_duration_seconds' => max(30, min(7200, (int) ($data['sessionDurationSeconds'] ?? 300))),
         ]);
 
         return response()->json(['id' => (string) $quiz->id, 'quiz' => $this->serializeQuiz($quiz)]);
@@ -1942,7 +1767,7 @@ class AppApiController extends Controller
             'prompt' => ['required', 'string', 'max:600'],
             'options' => ['nullable', 'array'],
             'imageUrl' => ['nullable', 'string', 'max:500'],
-            'durationSeconds' => ['required', 'integer', 'min:5', 'max:600'],
+            'durationSeconds' => ['required', 'integer', 'min:5', 'max:300'],
             'basePoints' => ['required', 'integer', 'min:10', 'max:1000'],
             'maxSpeedBonus' => ['required', 'integer', 'min:0', 'max:500'],
             'speedFormula' => ['nullable', 'in:linear,tiered,exponential'],
@@ -2008,7 +1833,6 @@ class AppApiController extends Controller
     {
         DB::transaction(function () use ($event) {
             QuizAnswer::where('event_id', $event->id)->delete();
-            ParticipantQuizAttempt::where('event_id', $event->id)->delete();
             GameResult::where('event_id', $event->id)->delete();
             LeaderboardEntry::where('event_id', $event->id)->update([
                 'quiz_points' => 0,

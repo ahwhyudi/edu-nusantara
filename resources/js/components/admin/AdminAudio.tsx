@@ -185,19 +185,19 @@ export function AdminAudio({
           return (
             <div
               key={item.slot}
-              className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3"
+              className="min-w-0 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3"
             >
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-bold text-slate-900">{item.title}</div>
-                  <div className="text-xs text-slate-500 flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-900 break-words">{item.title}</div>
+                  <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
                     <span>Slot: {item.slot}</span>
                     {isPlaying && (
                       <span className="text-emerald-700 font-semibold">· Sedang Diputar</span>
                     )}
                   </div>
                 </div>
-                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
                   <input
                     type="checkbox"
                     checked={st.enabled}
@@ -213,7 +213,7 @@ export function AdminAudio({
                 </label>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Sumber Audio
@@ -264,13 +264,13 @@ export function AdminAudio({
 
               {st.sourceType === 'upload' && (
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1.5">
-                      <Music className="w-3.5 h-3.5 text-violet-700" />
-                      {st.audioUrl ? 'File Audio Tersimpan di Storage' : 'Belum Ada File Audio Diunggah'}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1.5 min-w-0">
+                      <Music className="w-3.5 h-3.5 text-violet-700 shrink-0" />
+                      <span className="break-words">{st.audioUrl ? 'File Audio Tersimpan di Storage' : 'Belum Ada File Audio Diunggah'}</span>
                     </span>
                     {canManage && (
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-700 text-white text-[11px] font-semibold hover:bg-violet-800 cursor-pointer">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-700 text-white text-[11px] font-semibold hover:bg-violet-800 cursor-pointer shrink-0">
                         <Upload className="w-3.5 h-3.5" />
                         {isUploading ? `Mengunggah ${uploadPercent}%` : 'Pilih MP3 / WAV'}
                         <input
@@ -315,7 +315,7 @@ export function AdminAudio({
                 </div>
               )}
 
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => handleTest(item.slot)}

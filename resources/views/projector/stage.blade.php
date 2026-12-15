@@ -4,9 +4,9 @@
 @section('body_class', 'bg-slate-950 text-white antialiased overflow-hidden')
 
 @section('content')
-<div class="min-h-screen w-screen flex flex-col bg-slate-950 text-white">
+<div class="min-h-screen w-full overflow-x-hidden flex flex-col bg-slate-950 text-white">
     {{-- Top Minimal Overlay Bar --}}
-    <header class="px-6 py-3 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-4 shrink-0">
+    <header class="px-4 sm:px-6 py-3 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div class="flex items-center gap-3 min-w-0">
             <div class="w-7 h-7 rounded-lg flex items-center justify-center text-white font-display font-bold text-xs shrink-0" style="background-color: {{ $settings->primary_color ?: '#6D28D9' }}">
                 NE
@@ -30,7 +30,7 @@
     </header>
 
     {{-- Main Projection Canvas --}}
-    <main id="projector-canvas" class="flex-1 flex items-center justify-center p-6 sm:p-10 overflow-y-auto">
+    <main id="projector-canvas" class="flex-1 flex items-center justify-center p-4 sm:p-10 overflow-y-auto">
         <div class="text-center text-slate-400 text-sm">Memuat layar proyektor...</div>
     </main>
 </div>
@@ -106,7 +106,7 @@
                 : '';
 
             canvas.innerHTML =
-                '<div class="w-full max-w-6xl aspect-video rounded-2xl p-10 sm:p-14 flex flex-col justify-center shadow-2xl border border-white/10" style="background-color:' + esc(bg) + ';color:' + esc(fg) + '">' +
+                '<div class="w-full max-w-6xl min-h-[260px] sm:aspect-video rounded-2xl p-6 sm:p-14 flex flex-col justify-center shadow-2xl border border-white/10 overflow-hidden" style="background-color:' + esc(bg) + ';color:' + esc(fg) + '">' +
                     (isCover
                         ? '<div class="text-center max-w-4xl mx-auto">' +
                               (s.module_title ? '<p class="text-sm font-semibold uppercase tracking-widest opacity-80 mb-3">' + esc(s.module_title) + '</p>' : '') +
@@ -127,24 +127,16 @@
             return;
         }
 
-        if (mode === 'quiz' && (data.activeQuiz || data.activeQuestion)) {
+        if (mode === 'quiz' && data.activeQuestion) {
             lastProjKey = 'quiz';
-            const qz = data.activeQuiz;
-            const simultaneous = ls.quiz_simultaneous !== false;
-            const durMode = ls.quiz_duration_mode || (qz && qz.duration_mode) || 'per_question';
-            const sessSecs = Number(ls.quiz_session_duration_seconds || (qz && qz.session_duration_seconds) || 300);
+            const q = data.activeQuestion;
+            const opts = Array.isArray(q.options) ? q.options : [];
+            const labels = ['A', 'B', 'C', 'D', 'E', 'F'];
             const started = Number(ls.quiz_started_at_ms || 0);
             const nowMs = Number(data.serverNowMs || Date.now());
-            const remSess = ls.quiz_state === 'open' && simultaneous && durMode === 'per_session' && started
-                ? Math.max(0, Math.ceil((started + sessSecs * 1000 - nowMs) / 1000))
-                : sessSecs;
-            const stateBadge = ls.quiz_state === 'open'
-                ? 'Kuis Sedang Berlangsung'
-                : ls.quiz_state === 'paused'
-                ? 'Dihentikan Sementara'
-                : ls.quiz_state === 'closed'
-                ? 'Kuis Ditutup'
-                : 'Menunggu Dimulai';
+            const rem = ls.quiz_state === 'open' && started
+                ? Math.max(0, Math.ceil((started + q.duration_seconds * 1000 - nowMs) / 1000))
+                : q.duration_seconds;
 
             if (ls.quiz_state === 'countdown') {
                 canvas.innerHTML =
@@ -156,30 +148,36 @@
                 return;
             }
 
-            if (qz) {
-                const mins = Math.floor(remSess / 60);
-                const secs = remSess % 60;
-                const remText = String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
-                canvas.innerHTML =
-                    '<div class="w-full max-w-4xl bg-white text-slate-900 rounded-2xl p-8 sm:p-12 shadow-2xl space-y-6">' +
-                        '<div class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">' +
-                            '<span class="px-3 py-1 rounded-lg bg-violet-100 text-violet-800 text-xs font-bold uppercase tracking-wider">' + esc(stateBadge) + '</span>' +
-                            (durMode === 'per_session' && simultaneous && ls.quiz_state === 'open'
-                                ? '<span class="inline-flex items-center gap-1.5 font-mono-nums text-2xl font-extrabold ' + (remSess <= 15 ? 'text-rose-600' : 'text-violet-700') + '"><i data-lucide="clock" class="w-5 h-5"></i>' + remText + '</span>'
-                                : '<span class="text-sm font-semibold text-slate-600">' + (durMode === 'per_session' ? 'Durasi Seluruh Sesi (' + Math.round(sessSecs / 60) + ' mnt)' : 'Durasi Per Soal') + '</span>') +
-                        '</div>' +
-                        '<div>' +
-                            '<h2 class="font-display text-3xl sm:text-4xl font-extrabold text-slate-900">' + esc(qz.title) + '</h2>' +
-                            '<p class="mt-2 text-slate-600 text-base">' + (simultaneous ? 'Seluruh peserta mengerjakan serentak di perangkat masing-masing.' : 'Timer pengerjaan dimulai saat masing-masing peserta masuk ke halaman kuis.') + '</p>' +
-                        '</div>' +
-                        '<div class="grid grid-cols-2 gap-4">' +
-                            '<div class="rounded-xl bg-slate-50 border border-slate-200 p-5"><div class="text-xs text-slate-500">Jumlah Soal</div><div class="text-3xl font-extrabold font-mono-nums text-slate-900 mt-1">' + Number(qz.questions_count || 0) + '</div></div>' +
-                            '<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-5"><div class="text-xs text-emerald-700">Total Jawaban Masuk</div><div class="text-3xl font-extrabold font-mono-nums text-emerald-900 mt-1">' + Number(qz.answers_count || 0) + '</div></div>' +
-                        '</div>' +
-                    '</div>';
-                if (window.refreshIcons) window.refreshIcons();
-                return;
-            }
+            canvas.innerHTML =
+                '<div class="w-full max-w-5xl bg-white text-slate-900 rounded-2xl p-8 sm:p-10 shadow-2xl">' +
+                    '<div class="flex items-center justify-between gap-4 pb-4 border-b border-slate-200">' +
+                        '<span class="text-sm font-semibold text-violet-700">Poin Dasar ' + q.base_points + ' + Bonus hingga ' + q.max_speed_bonus + '</span>' +
+                        '<span class="inline-flex items-center gap-1.5 font-mono-nums text-xl font-bold ' + (rem <= 5 && ls.quiz_state === 'open' ? 'text-rose-600' : 'text-slate-900') + '">' +
+                            '<i data-lucide="clock" class="w-5 h-5"></i>' + (ls.quiz_state === 'closed' ? 'Ditutup' : rem + ' dtk') +
+                        '</span>' +
+                    '</div>' +
+                    '<h2 class="mt-6 font-display text-2xl sm:text-3xl font-bold text-slate-900 leading-snug">' + esc(q.prompt) + '</h2>' +
+                    (opts.length
+                        ? '<div class="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">' +
+                            opts.map(function (o, i) {
+                                const isAns = ls.quiz_state === 'closed' && q.correct_answer === o;
+                                return '<div class="rounded-xl border-2 p-4 flex items-center gap-3 ' + (isAns ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200 bg-slate-50') + '">' +
+                                    '<span class="w-8 h-8 rounded-lg flex items-center justify-center font-bold text-sm ' + (isAns ? 'bg-emerald-600 text-white' : 'bg-white border border-slate-200 text-slate-700') + '">' + (labels[i] || (i + 1)) + '</span>' +
+                                    '<span class="text-base sm:text-lg font-medium text-slate-900">' + esc(o) + '</span>' +
+                                '</div>';
+                            }).join('') +
+                          '</div>'
+                        : '<div class="mt-6 rounded-xl bg-slate-50 border border-slate-200 p-5 text-slate-600 text-base">Peserta mengetik jawaban singkat di perangkat masing-masing.</div>') +
+                    (ls.quiz_state === 'closed' && q.correct_answer
+                        ? '<div class="mt-6 rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-900">' +
+                              '<div class="text-xs font-bold uppercase tracking-wider text-emerald-700">Kunci Jawaban</div>' +
+                              '<div class="text-lg font-bold mt-0.5">' + esc(q.correct_answer) + '</div>' +
+                              (q.explanation ? '<p class="text-sm mt-1 text-emerald-800">' + esc(q.explanation) + '</p>' : '') +
+                          '</div>'
+                        : '') +
+                '</div>';
+            if (window.refreshIcons) window.refreshIcons();
+            return;
         }
 
         if (mode === 'leaderboard') {
@@ -188,19 +186,19 @@
             const title = ls.leaderboard_mode === 'final' ? 'Peringkat Akhir Pelatihan' : 'Live Leaderboard Sementara';
 
             canvas.innerHTML =
-                '<div class="w-full max-w-5xl bg-white text-slate-900 rounded-2xl p-8 sm:p-10 shadow-2xl">' +
-                    '<div class="text-center mb-8">' +
+                '<div class="w-full max-w-5xl bg-white text-slate-900 rounded-2xl p-5 sm:p-10 shadow-2xl">' +
+                    '<div class="text-center mb-6 sm:mb-8">' +
                         '<p class="text-xs font-semibold uppercase tracking-widest text-violet-700">' + esc(eventTitle) + '</p>' +
-                        '<h2 class="font-display text-3xl font-extrabold text-slate-900 mt-1">' + esc(title) + '</h2>' +
+                        '<h2 class="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">' + esc(title) + '</h2>' +
                     '</div>' +
-                    '<div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end mb-8">' +
+                    '<div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end mb-6 sm:mb-8">' +
                         [
                             { e: list[1], rank: 2, cls: 'order-2 md:order-1 bg-slate-50 border-slate-200 p-5', badge: 'bg-slate-300 text-slate-800' },
                             { e: list[0], rank: 1, cls: 'order-1 md:order-2 bg-violet-50 border-violet-200 p-6 md:pb-8', badge: 'bg-amber-400 text-amber-950' },
                             { e: list[2], rank: 3, cls: 'order-3 bg-amber-50/50 border-amber-200 p-5', badge: 'bg-amber-200 text-amber-900' },
                         ].map(function (slot) {
                             if (!slot.e) return '<div class="' + slot.cls + ' rounded-2xl border text-center text-xs text-slate-400">Peringkat #' + slot.rank + '</div>';
-                            return '<div class="' + slot.cls + ' rounded-2xl border text-center">' +
+                            return '<div class="' + slot.cls + ' rounded-2xl border text-center min-w-0">' +
                                 '<div class="w-10 h-10 mx-auto rounded-full ' + slot.badge + ' flex items-center justify-center font-display font-extrabold text-base mb-2">' +
                                     (slot.rank === 1 ? '<i data-lucide="trophy" class="w-5 h-5"></i>' : slot.rank) +
                                 '</div>' +
@@ -210,8 +208,8 @@
                             '</div>';
                         }).join('') +
                     '</div>' +
-                    '<div class="overflow-hidden rounded-xl border border-slate-200">' +
-                        '<table class="w-full text-sm">' +
+                    '<div class="overflow-x-auto rounded-xl border border-slate-200">' +
+                        '<table class="w-full min-w-[520px] text-sm">' +
                             '<thead class="bg-slate-50 text-xs font-semibold text-slate-600">' +
                                 '<tr><th class="px-4 py-2.5 text-left">Peringkat</th><th class="px-4 py-2.5 text-left">Nama Peserta</th><th class="px-4 py-2.5 text-left">Instansi</th><th class="px-4 py-2.5 text-right">Total Poin</th></tr>' +
                             '</thead>' +

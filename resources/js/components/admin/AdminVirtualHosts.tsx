@@ -103,7 +103,7 @@ export function AdminVirtualHosts({
       </div>
 
       {/* Expression Tester */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-sm font-bold text-slate-900">Uji Ekspresi & Suara Pemandu</div>
           <div className="flex flex-wrap gap-1.5">
@@ -142,9 +142,9 @@ export function AdminVirtualHosts({
           return (
             <div
               key={cue}
-              className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3"
+              className="min-w-0 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3"
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900">{CUE_LABELS[cue]}</h2>
                 <button
                   type="button"

@@ -622,19 +622,7 @@ export function AdminLiveControl({
                     id="live-quiz-select"
                     value={selectedQuizId}
                     disabled={busy || isQuizOpen}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setSelectedQuizId(nextId);
-                      const picked = quizzes.find((qz) => qz.id === nextId);
-                      if (picked?.durationMode) {
-                        setDurationMode(picked.durationMode);
-                      }
-                      if (picked?.sessionDurationSeconds) {
-                        setSessionDurationMinutes(
-                          Math.max(1, Math.round(picked.sessionDurationSeconds / 60))
-                        );
-                      }
-                    }}
+                    onChange={(e) => setSelectedQuizId(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white disabled:bg-slate-50 disabled:text-slate-500"
                   >
                     {quizzes.map((qz) => {

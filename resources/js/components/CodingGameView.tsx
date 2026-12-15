@@ -464,7 +464,7 @@ export function CodingGameView({
             })}
           </div>
 
-          <div className="mt-3 flex items-center gap-4 text-xs text-slate-500">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
             <span>Target Optimal: {level.optimalBlocks} blok</span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums">
@@ -474,7 +474,7 @@ export function CodingGameView({
         </div>
 
         {/* Right: Command Palette & Program Area */}
-        <div className="lg:col-span-6 space-y-5">
+        <div className="lg:col-span-6 min-w-0 space-y-5">
           <div>
             <div className="text-xs font-semibold text-slate-600 mb-2.5">
               1. Pilih Blok Perintah {activeLoopTargetId ? '(Sedang mengisi di dalam LOOP)' : ''}
@@ -497,7 +497,7 @@ export function CodingGameView({
 
           {/* Program Sequence */}
           <div>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <span className="text-xs font-semibold text-slate-600">
                 2. Susunan Program Anda
               </span>
@@ -529,13 +529,13 @@ export function CodingGameView({
                         : 'bg-white border-slate-200'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                        <span className="font-mono-nums text-slate-400">{i + 1}.</span>
-                        <span>{CMD_META[blk.type].label}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 min-w-0">
+                        <span className="font-mono-nums text-slate-400 shrink-0">{i + 1}.</span>
+                        <span className="truncate">{CMD_META[blk.type].label}</span>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                         {blk.type === 'LOOP' && (
                           <>
                             <select
@@ -558,7 +558,7 @@ export function CodingGameView({
                                   activeLoopTargetId === blk.id ? null : blk.id
                                 )
                               }
-                              className="text-[11px] font-semibold px-2 py-1 rounded bg-amber-200/80 text-amber-950"
+                              className="text-[11px] font-semibold px-2 py-1 rounded bg-amber-200/80 text-amber-950 whitespace-nowrap"
                             >
                               {activeLoopTargetId === blk.id ? 'Aktif' : 'Isi Blok'}
                             </button>
@@ -586,9 +586,9 @@ export function CodingGameView({
                           (blk.children ?? []).map((child, ci) => (
                             <div
                               key={child.id}
-                              className="flex items-center justify-between bg-white border border-amber-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800"
+                              className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800"
                             >
-                              <span>
+                              <span className="truncate min-w-0">
                                 {ci + 1}. {CMD_META[child.type].label}
                               </span>
                               <button

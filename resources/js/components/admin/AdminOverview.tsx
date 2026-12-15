@@ -164,8 +164,8 @@ export function AdminOverview({
 
       {/* Selected Event & Recent History */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6">
-          <div className="flex items-center justify-between mb-4">
+        <div className="lg:col-span-7 min-w-0 bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h2 className="text-base font-bold text-slate-900">Daftar Kegiatan Pelatihan</h2>
             <button
               type="button"
@@ -188,15 +188,15 @@ export function AdminOverview({
                 return (
                   <div
                     key={evt.id}
-                    className={`py-3.5 flex items-center justify-between gap-4 ${
-                      isSelected ? 'bg-violet-50/50 -mx-3 px-3 rounded-lg' : ''
+                    className={`py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 ${
+                      isSelected ? 'bg-violet-50/50 -mx-2 px-2 sm:-mx-3 sm:px-3 rounded-lg' : ''
                     }`}
                   >
                     <div className="min-w-0">
                       <div className="text-sm font-bold text-slate-900 truncate">
                         {evt.title}
                       </div>
-                      <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
+                      <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span className="font-mono-nums font-semibold text-violet-700">
                           {evt.accessCode}
                         </span>
@@ -209,7 +209,7 @@ export function AdminOverview({
                     <button
                       type="button"
                       onClick={() => onSelectEvent(evt.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 self-start sm:self-center ${
                         isSelected
                           ? 'bg-violet-700 text-white'
                           : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -224,7 +224,7 @@ export function AdminOverview({
           )}
         </div>
 
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6">
+        <div className="lg:col-span-5 min-w-0 bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
           <h2 className="text-base font-bold text-slate-900 mb-4">Alur Cepat Pemateri</h2>
           <div className="space-y-2.5">
             {[
@@ -239,7 +239,7 @@ export function AdminOverview({
                 onClick={() => onNavigateTab(item.tab)}
                 className="w-full text-left p-3.5 rounded-xl border border-slate-200 hover:border-violet-400 hover:bg-violet-50/40 transition-colors flex items-center justify-between gap-3"
               >
-                <div>
+                <div className="min-w-0">
                   <div className="text-sm font-semibold text-slate-900">{item.title}</div>
                   <div className="text-xs text-slate-500 mt-0.5">{item.desc}</div>
                 </div>

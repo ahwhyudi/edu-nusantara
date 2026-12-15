@@ -785,33 +785,14 @@ export function QuizArena({
             )}
 
             {isTimeExpired && !alreadySubmitted && (
-              <div className="mt-4 p-4 rounded-xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-sm font-medium text-rose-700">
-                  {durationMode === 'per_session'
-                    ? 'Waktu sesi kuis telah berakhir.'
-                    : 'Waktu menjawab telah berakhir untuk soal ini.'}
-                </p>
-                {durationMode === 'per_question' && hasNextQuestion ? (
-                  <button
-                    type="button"
-                    onClick={() => setCurrentIndex((idx) => Math.min(questions.length - 1, idx + 1))}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800 shrink-0"
-                  >
-                    Soal Selanjutnya
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setShowSummary(true)}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-violet-700 text-white text-xs font-semibold hover:bg-violet-800 shrink-0"
-                  >
-                    Lihat Ringkasan Hasil
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            )}
+  <div className="mt-4 p-4 rounded-xl bg-rose-50 border border-rose-200">
+    <p className="text-sm font-medium text-rose-700">
+      {durationMode === 'per_session'
+        ? 'Waktu sesi kuis telah berakhir.'
+        : 'Waktu menjawab telah berakhir untuk soal ini.'}
+    </p>
+  </div>
+)}
           </div>
         )}
 

@@ -78,6 +78,49 @@ function notifyAuth() {
   });
 }
 
+const ADMIN_TOKEN_STORAGE_KEY = 'nel_admin_session_token';
+
+function readStoredAdminToken(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+let currentSessionToken: string = readStoredAdminToken();
+
+export function getAdminSessionToken(): string {
+  if (currentSessionToken) return currentSessionToken;
+  currentSessionToken = readStoredAdminToken();
+  return currentSessionToken;
+}
+
+function setAdminSessionToken(token?: string | null) {
+  currentSessionToken = token || '';
+  if (typeof window !== 'undefined') {
+    try {
+      if (currentSessionToken) {
+        window.sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, currentSessionToken);
+      } else {
+        window.sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+export function clearAdminSessionState() {
+  setAdminSessionToken('');
+  if (currentUser !== null) {
+    currentUser = null;
+    authChecked = true;
+    notifyAuth();
+  }
+}
+
 export function getCsrfToken(): string {
   if (currentCsrf) return currentCsrf;
   if (typeof document !== 'undefined') {
@@ -88,17 +131,24 @@ export function getCsrfToken(): string {
 
 export async function refreshSessionCsrf(): Promise<string> {
   try {
+    const token = getAdminSessionToken();
     const resp = await fetch('/app-api/auth/me', {
       credentials: 'same-origin',
       cache: 'no-store',
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
     });
     if (resp.ok) {
-      const data = (await resp.json()) as { csrfToken?: string };
+      const data = (await resp.json()) as { csrfToken?: string; sessionToken?: string };
       if (data?.csrfToken) {
         setCsrfToken(data.csrfToken);
-        return data.csrfToken;
       }
+      if (data?.sessionToken) {
+        setAdminSessionToken(data.sessionToken);
+      }
+      if (data?.csrfToken) return data.csrfToken;
     }
   } catch {
     // ignore network failure while refreshing CSRF
@@ -116,9 +166,13 @@ export function getCachedBootSettings(): Record<string, unknown> | null {
 
 function hydrateAuthOnce(): Promise<void> {
   if (authMePromise) return authMePromise;
+  const token = getAdminSessionToken();
   authMePromise = fetch('/app-api/auth/me', {
     credentials: 'same-origin',
-    headers: { Accept: 'application/json' },
+    headers: {
+      Accept: 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
   })
     .then((r) => (r.ok ? r.json() : null))
     .then(
@@ -126,6 +180,7 @@ function hydrateAuthOnce(): Promise<void> {
         data: {
           user?: LaravelAuthUser | null;
           csrfToken?: string;
+          sessionToken?: string;
           settings?: Record<string, unknown>;
         } | null
       ) => {
@@ -136,6 +191,11 @@ function hydrateAuthOnce(): Promise<void> {
           return;
         }
         if (data.csrfToken) setCsrfToken(data.csrfToken);
+        if (data.sessionToken) {
+          setAdminSessionToken(data.sessionToken);
+        } else if (!data.user) {
+          setAdminSessionToken('');
+        }
         if (data.settings) cachedSettings = data.settings;
         const nextUid = data.user?.uid ?? null;
         const prevUid = currentUser?.uid ?? null;
@@ -169,11 +229,12 @@ export function subscribeLaravelAuth(cb: (user: LaravelAuthUser | null) => void)
 }
 
 export async function loginAdminWithLaravel(email: string, password: string): Promise<LaravelAuthUser> {
-  const res = await apiFetch<{ user: LaravelAuthUser; csrfToken?: string }>('/app-api/auth/login', {
+  const res = await apiFetch<{ user: LaravelAuthUser; csrfToken?: string; sessionToken?: string }>('/app-api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
   if (res.csrfToken) setCsrfToken(res.csrfToken);
+  if (res.sessionToken) setAdminSessionToken(res.sessionToken);
   authChecked = true;
   currentUser = res.user;
   notifyAuth();
@@ -185,6 +246,7 @@ export async function logoutLaravel(): Promise<void> {
     method: 'POST',
   }).catch(() => ({ csrfToken: undefined }));
   if (res.csrfToken) setCsrfToken(res.csrfToken);
+  setAdminSessionToken('');
   authChecked = true;
   currentUser = null;
   notifyAuth();
@@ -192,10 +254,12 @@ export async function logoutLaravel(): Promise<void> {
 
 export async function apiFetch<T = unknown>(url: string, init: RequestInit = {}): Promise<T> {
   const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
+  const sessionToken = getAdminSessionToken();
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-Requested-With': 'XMLHttpRequest',
     'X-CSRF-TOKEN': getCsrfToken(),
+    ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...((init.headers as Record<string, string>) || {}),
   };
@@ -207,6 +271,9 @@ export async function apiFetch<T = unknown>(url: string, init: RequestInit = {})
   });
 
   if (!resp.ok) {
+    if (resp.status === 401 && url.includes('/app-api/admin/')) {
+      clearAdminSessionState();
+    }
     let msg = `Permintaan gagal (${resp.status}).`;
     try {
       const body = (await resp.json()) as {

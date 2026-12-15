@@ -198,7 +198,7 @@ export function AdminEvents({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="evt-date" className="block text-xs font-semibold text-slate-700 mb-1">
                   Tanggal Pelaksanaan
@@ -304,20 +304,20 @@ export function AdminEvents({
           return (
             <div
               key={evt.id}
-              className={`bg-white border rounded-2xl p-5 flex flex-col justify-between gap-4 ${
+              className={`min-w-0 bg-white border rounded-2xl p-5 flex flex-col justify-between gap-4 ${
                 isSelected ? 'border-violet-600 ring-1 ring-violet-600' : 'border-slate-200'
               }`}
             >
-              <div>
-                <div className="flex items-center justify-between gap-2 text-xs text-slate-500 mb-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 mb-2">
                   <span>{STATUS_LABELS[evt.status]} · {evt.eventDate}</span>
                   <span className="font-mono-nums font-bold text-violet-700">
                     Kode: {evt.accessCode}
                   </span>
                 </div>
-                <h3 className="text-lg font-bold text-slate-900">{evt.title}</h3>
-                <p className="text-sm text-slate-600 mt-1 line-clamp-2">{evt.description}</p>
-                <div className="mt-3 text-xs text-slate-500 flex items-center gap-3">
+                <h3 className="text-lg font-bold text-slate-900 break-words">{evt.title}</h3>
+                <p className="text-sm text-slate-600 mt-1 line-clamp-2 break-words">{evt.description}</p>
+                <div className="mt-3 text-xs text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="tabular-nums">{evt.participantCount} peserta</span>
                   <span aria-hidden="true">·</span>
                   <span>{evt.requirePin ? 'PIN Aktif' : 'Tanpa PIN'}</span>

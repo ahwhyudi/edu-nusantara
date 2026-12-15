@@ -1,7 +1,8 @@
 import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { ConversionEngine } from '../shared/types';
 import { parsePptxToSvgSlides, type ParsedPptxSlide } from '../shared/pptxParser';
-import { getCsrfToken } from './firebase';
+import { clearAdminSessionState, getAdminSessionToken, getCsrfToken } from './firebase';
 
 export interface ServerPptxSlide {
   slideNumber: number;
@@ -12,10 +13,7 @@ export interface ServerPptxSlide {
   textColor?: string;
 }
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url
-).href;
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerSrc;
 
 export interface ProcessedSlidePage {
   localId: string;
@@ -122,7 +120,7 @@ export async function renderPdfBytesToSlides(
       extractedText = '';
     }
 
-    const slideImageBlob = await canvasToBlob(canvas, 'image/png');
+    const slideImageBlob = await canvasToBlob(canvas, 'image/jpeg', 0.88);
     const thumbnailBlob = await makeThumbnailFromCanvas(canvas);
     const previewDataUrl = canvas.toDataURL('image/jpeg', 0.72);
 
@@ -197,7 +195,7 @@ async function renderParsedPptxSvgToCanvasBlobs(
     URL.revokeObjectURL(svgUrl);
   }
 
-  const slideImageBlob = await canvasToBlob(canvas, 'image/png');
+  const slideImageBlob = await canvasToBlob(canvas, 'image/jpeg', 0.88);
   const thumbnailBlob = await makeThumbnailFromCanvas(canvas);
   const previewDataUrl = canvas.toDataURL('image/jpeg', 0.78);
 
@@ -262,7 +260,7 @@ export async function renderSvgSlideToCanvasBlobs(
   ctx.fillText(`Slide ${slide.slideNumber}`, 110, 855);
   ctx.globalAlpha = 1;
 
-  const slideImageBlob = await canvasToBlob(canvas, 'image/png');
+  const slideImageBlob = await canvasToBlob(canvas, 'image/jpeg', 0.88);
   const thumbnailBlob = await makeThumbnailFromCanvas(canvas);
   const previewDataUrl = canvas.toDataURL('image/jpeg', 0.78);
 
@@ -321,9 +319,10 @@ export async function processPresentationFile(
       // Fall back to server Laravel PPTX extraction endpoint
     }
 
-    onProgress?.('Mengonversi file PowerPoint (.pptx) di server Laravel...');
+    onProgress?.('Mengonversi file PowerPoint (.pptx) di server...');
     const formData = new FormData();
     formData.append('file', file);
+    const sessionToken = getAdminSessionToken();
 
     const resp = await fetch('/app-api/presentation/convert-pptx', {
       method: 'POST',
@@ -332,11 +331,15 @@ export async function processPresentationFile(
         Accept: 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
         'X-CSRF-TOKEN': getCsrfToken(),
+        ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
       },
       body: formData,
     });
 
     if (!resp.ok) {
+      if (resp.status === 401) {
+        clearAdminSessionState();
+      }
       const errBody = (await resp.json().catch(() => ({}))) as { error?: string; message?: string };
       throw new Error(errBody.error || errBody.message || 'Gagal memproses file PowerPoint (.pptx).');
     }
@@ -357,7 +360,10 @@ export async function processPresentationFile(
       };
     }
 
-    const total = data.slides.length;
+    const total = data.slides?.length ?? 0;
+    if (total === 0) {
+      throw new Error('File PowerPoint (.pptx) tidak memiliki slide yang dapat dibaca.');
+    }
     const pages: ProcessedSlidePage[] = [];
     for (let i = 0; i < total; i += 1) {
       onProgress?.(`Membuat gambar & thumbnail slide ${i + 1} dari ${total}...`, i + 1, total);

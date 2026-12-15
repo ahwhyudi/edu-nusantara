@@ -69,6 +69,7 @@ export function PresentationUploadModal({
 
   const [processing, setProcessing] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [stageText, setStageText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [canOfferFirestoreFallback, setCanOfferFirestoreFallback] = useState(false);
@@ -127,8 +128,8 @@ export function PresentationUploadModal({
       setErrorMsg('Format file harus PowerPoint (.pptx) atau PDF (.pdf).');
       return;
     }
-    if (file.size > 35 * 1024 * 1024) {
-      setErrorMsg('Ukuran file maksimal 35 MB.');
+    if (file.size > 30 * 1024 * 1024) {
+      setErrorMsg('Ukuran file maksimal 30 MB agar dapat melewati batas unggahan server.');
       return;
     }
 
@@ -341,9 +342,9 @@ export function PresentationUploadModal({
     >
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-xl overflow-hidden">
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Upload Materi Presentasi (.PPTX / .PDF)</h2>
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 break-words">Upload Materi Presentasi (.PPTX / .PDF)</h2>
             <p className="text-xs text-slate-600 mt-0.5">
               File asli disimpan di penyimpanan server. Halaman dirender menjadi slide HD + thumbnail agar tampil identik di layar peserta.
             </p>
@@ -353,14 +354,14 @@ export function PresentationUploadModal({
             onClick={handleClose}
             disabled={processing}
             aria-label={publishing ? 'Batalkan unggahan materi' : 'Tutup modal upload materi'}
-            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-40"
+            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-40 shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
           {errorMsg && (
             <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800 space-y-2.5">
               <div>{errorMsg}</div>
@@ -384,9 +385,34 @@ export function PresentationUploadModal({
             <div className="space-y-4">
               <label
                 htmlFor="deck-file-input"
-                className={`border-2 border-dashed rounded-2xl p-10 flex flex-col items-center justify-center text-center transition-colors cursor-pointer ${
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!processing) setDragActive(true);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!processing) setDragActive(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragActive(false);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragActive(false);
+                  if (processing) return;
+                  const dropped = e.dataTransfer?.files?.[0];
+                  if (dropped) void handleFileChosen(dropped);
+                }}
+                className={`border-2 border-dashed rounded-2xl p-6 sm:p-10 flex flex-col items-center justify-center text-center transition-colors cursor-pointer ${
                   processing
                     ? 'border-violet-300 bg-violet-50/50 cursor-wait'
+                    : dragActive
+                    ? 'border-violet-600 bg-violet-50'
                     : 'border-slate-300 hover:border-violet-500 hover:bg-violet-50/30'
                 }`}
               >
@@ -404,10 +430,12 @@ export function PresentationUploadModal({
                       <Upload className="w-6 h-6" />
                     </div>
                     <div className="text-sm font-bold text-slate-900">
-                      Klik untuk memilih file PowerPoint (.pptx) atau PDF (.pdf)
+                      {dragActive
+                        ? 'Lepaskan file di sini untuk memulai'
+                        : 'Klik atau seret file PowerPoint (.pptx) / PDF (.pdf) ke sini'}
                     </div>
                     <div className="text-xs text-slate-500 mt-1">
-                      Maksimal 35 MB · Tata letak, warna, gambar, dan tipografi dipertahankan
+                      Maksimal 30 MB · Tata letak, warna, gambar, dan tipografi dipertahankan
                     </div>
                   </>
                 )}
@@ -472,12 +500,12 @@ export function PresentationUploadModal({
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 {/* Left: Thumbnail Grid with Reorder & Selection */}
-                <div className="lg:col-span-7 space-y-3">
+                <div className="lg:col-span-7 min-w-0 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-bold text-slate-800">
                       Pratinjau & Urutan Slide ({selectedCount}/{pages.length} dipilih)
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => toggleAll(true)}
@@ -589,7 +617,7 @@ export function PresentationUploadModal({
                 </div>
 
                 {/* Right: Large Active Slide Inspection */}
-                <div className="lg:col-span-5 space-y-3">
+                <div className="lg:col-span-5 min-w-0 space-y-3">
                   <div className="text-xs font-bold text-slate-800">
                     Pratinjau Besar Slide Terpilih
                   </div>
@@ -645,13 +673,18 @@ export function PresentationUploadModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
-          <div className="text-xs text-slate-600 flex items-center gap-2">
+        {errorMsg && pages.length > 0 && (
+          <div className="px-4 sm:px-6 py-2.5 border-t border-rose-200 bg-rose-50 text-xs font-medium text-rose-800 shrink-0 break-words">
+            {errorMsg}
+          </div>
+        )}
+        <div className="px-4 sm:px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+          <div className="text-xs text-slate-600 flex items-center gap-2 min-w-0">
             {(processing || publishing) && <Loader2 className="w-4 h-4 text-violet-700 animate-spin shrink-0" />}
-            <span>{stageText || (pages.length > 0 ? `${selectedCount} slide siap disimpan & dipublikasikan.` : 'Pilih file .pptx atau .pdf untuk memulai.')}</span>
+            <span className="break-words">{stageText || (pages.length > 0 ? `${selectedCount} slide siap disimpan & dipublikasikan.` : 'Pilih file .pptx atau .pdf untuk memulai.')}</span>
           </div>
 
-          <div className="flex items-center gap-2 justify-end">
+          <div className="flex flex-wrap items-center gap-2 justify-end shrink-0">
             <button
               type="button"
               onClick={handleClose}

@@ -414,8 +414,8 @@ export function VirtualHostsStage({
     speaker === 'B' ? hostBName : speaker === 'both' ? `${hostAName} & ${hostBName}` : hostAName;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row items-center gap-4 md:gap-6">
-      <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+    <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row items-center gap-4 md:gap-6 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 shrink-0">
         <HostSvgCharacter
           variant="A"
           name={hostAName}
@@ -435,11 +435,11 @@ export function VirtualHostsStage({
       </div>
 
       <div className="flex-1 min-w-0 w-full">
-        <div className="flex items-center justify-between gap-3 mb-1.5">
-          <div className="text-xs font-semibold text-violet-700 truncate">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div className="text-xs font-semibold text-violet-700 truncate min-w-0">
             {speakerLabel}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => speakCurrent(dialogText, speaker === 'B' ? 'B' : 'A')}
@@ -466,11 +466,11 @@ export function VirtualHostsStage({
           </div>
         </div>
 
-        <p className="text-sm sm:text-base text-slate-800 leading-relaxed font-medium">
+        <p className="text-sm sm:text-base text-slate-800 leading-relaxed font-medium break-words">
           “{dialogText}”
         </p>
         {secondaryDialogText && (
-          <p className="text-sm text-blue-800 mt-1.5 leading-relaxed">
+          <p className="text-sm text-blue-800 mt-1.5 leading-relaxed break-words">
             {hostBName}: “{secondaryDialogText}”
           </p>
         )}
